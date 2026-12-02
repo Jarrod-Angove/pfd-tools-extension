@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- PFD Tools icon: feed into a hopper, a numbered stream (the diamond marker) to a furnace, product out -->
+  <rect x="16" y="16" width="96" height="96" rx="22" fill="#1f56c3"/>
+  <path d="M36 25V35" stroke="#fff" stroke-width="5"/>
+  <path d="M29.5 33L36 41L42.5 33Z" fill="#fff"/>
+  <path d="M28 44H44V70L36 78L28 70Z" fill="#fff"/>
+  <path d="M84 84V56Q84 46 92 46Q100 46 100 56V84Z" fill="#fff"/>
+  <path d="M44 62H76" stroke="#fff" stroke-width="5"/>
+  <path d="M75 55L84 62L75 69Z" fill="#fff"/>
+  <path d="M60 53L69 62L60 71L51 62Z" fill="#1f56c3" stroke="#fff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M92 84V95" stroke="#fff" stroke-width="5"/>
+  <path d="M85.5 93L92 101L98.5 93Z" fill="#fff"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- 16 px version of icon.svg: two units and the stream marker, drawn on the pixel grid -->
+  <rect width="16" height="16" rx="3" fill="#1f56c3"/>
+  <path d="M2 4H5V9L3.5 11L2 9Z" fill="#fff"/>
+  <path d="M11 12V6.5Q11 4.5 12.5 4.5Q14 4.5 14 6.5V12Z" fill="#fff"/>
+  <path d="M5 8H11" stroke="#fff" stroke-width="1.2"/>
+  <path d="M8 5.6L10.4 8L8 10.4L5.6 8Z" fill="#1f56c3" stroke="#fff" stroke-width="1.1" stroke-linejoin="round"/>
+</svg>

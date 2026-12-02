@@ -1,0 +1,12 @@
+# This repo publishes the browser extension only. Everything else in the project folder (the
+# student download, launcher, bundled draw.io, examples, notes) stays local and untracked.
+/*
+!/.gitignore
+!/.github/
+!/build_extension.py
+!/plugin/
+!/extension/
+!/docs/
+
+/plugin/test/
+.DS_Store
