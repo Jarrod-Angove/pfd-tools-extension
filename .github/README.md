@@ -53,6 +53,10 @@ page anyway (`"world": "MAIN"`).
 
 The extension sends no data anywhere. See the [privacy policy](https://jarrod-angove.github.io/pfd-tools-extension/privacy-policy).
 
+## Licence
+
+[MIT](../LICENSE).
+
 ---
 
 PFD Tools is not made by or affiliated with draw.io or JGraph Ltd. draw.io is a trademark of
