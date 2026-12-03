@@ -18,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.4';
+	var PFD_VERSION = '0.16.5';
 
 	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
 	// extension build puts a placeholder with starting: true here while this copy waits to run.
@@ -3212,6 +3212,26 @@ Draw.loadPlugin(function(ui)
 			{
 				ctx.num = numIn.value.trim().toUpperCase();
 				ctx.numDirty = true;
+
+				// A linked stream given another number leaves its row's values behind; they come back if the
+				// number is changed back
+				if (!adding && streamStatus(edge) == 'linked')
+				{
+					var same = keyNorm(ctx.num) == keyNorm(attr(edge, 'stream'));
+
+					if (!same && ctx.kept == null)
+					{
+						ctx.kept = {flow: ctx.flow, temp: ctx.temp, pressure: ctx.pressure, gauge: ctx.gauge, enthalpy: ctx.enthalpy, duty: ctx.duty};
+						ctx.flow = ctx.temp = ctx.pressure = ctx.enthalpy = ctx.duty = '';
+						ctx.gauge = false;
+					}
+					else if (same && ctx.kept != null)
+					{
+						Object.assign(ctx, ctx.kept);
+						ctx.kept = null;
+					}
+				}
+
 				var res = checkNum(ctx.num, edge, isOffpage(ctx.from) || isOffpage(ctx.to));
 				setMsg(numMsg, res);
 				okBtn.disabled = res.level == 'err';
@@ -3262,7 +3282,8 @@ Draw.loadPlugin(function(ui)
 			if (isLinked())
 			{
 				put(vals, el('div', {class: 'pfd-box pfd-missing'}, ['No row for stream ' + ctx.num + ' in ' + getCfg().pfdTableFile +
-					(lastTable == null ? ' as of the last sync' : '') + '. Typed values are used until a row exists.']));
+					(lastTable == null ? ' as of the last sync' : '') + '. Typed values are used until a row exists.' +
+					(ctx.kept != null ? ' The values from stream ' + attr(edge, 'stream') + '\u2019s row stay with that row.' : '')]));
 			}
 
 			if (ctx.kind == 'energy')
@@ -3367,6 +3388,7 @@ Draw.loadPlugin(function(ui)
 			else
 			{
 				var linked = streamStatus(edge) == 'linked' && keyNorm(d.num) == keyNorm(attr(edge, 'stream'));
+				var relinked = streamStatus(edge) == 'linked' && !linked;
 				model.beginUpdate();
 
 				try
@@ -3386,6 +3408,12 @@ Draw.loadPlugin(function(ui)
 					}
 
 					setAttrs(edge, a);
+
+					// Its old row no longer applies; the next lines find the new number's row, if any
+					if (relinked)
+					{
+						setAttrs(edge, {tableStatus: 'missing', tableRow: null, extraVals: null});
+					}
 
 					if (edge.source !== d.from)
 					{
@@ -3849,7 +3877,7 @@ Draw.loadPlugin(function(ui)
 		{
 			var sh = sheets.filter(function(s) { return s.name == name; })[0] || sheets[0];
 			var doc = await read(sh.path);
-			var out = [];
+			var out = [], noResult = [];
 
 			Array.from(doc.getElementsByTagName('row')).forEach(function(r)
 			{
@@ -3872,6 +3900,12 @@ Draw.loadPlugin(function(ui)
 
 					var t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0], val = '';
 
+					// A formula with no saved result reads as blank; remembered so the student can be told
+					if (v == null && c.getElementsByTagName('f')[0] != null)
+					{
+						noResult.push({r: isNaN(ri) ? out.length : ri, c: ci});
+					}
+
 					if (t == 's') val = (v != null) ? strings[parseInt(v.textContent, 10)] : '';
 					else if (t == 'inlineStr') val = Array.from(c.getElementsByTagName('t')).map(function(x) { return x.textContent; }).join('');
 					else if (t == 'b') val = (v != null && v.textContent == '1') ? 'TRUE' : 'FALSE';
@@ -3887,6 +3921,8 @@ Draw.loadPlugin(function(ui)
 			{
 				out[j] = out[j] || [];
 			}
+
+			out.noResult = noResult;
 
 			return out;
 		}
@@ -4106,18 +4142,53 @@ Draw.loadPlugin(function(ui)
 		return rebuildZip(x.zip, replace);
 	}
 
-	// Picks the header row (first row with at least two filled cells) and turns the rest into objects
-	function gridToTable(grid)
-	{
-		var h = -1;
+	var cellText = function(c) { return String(c != null ? c : '').trim(); };
+	var filledCount = function(row) { return (row || []).filter(function(c) { return cellText(c) != ''; }).length; };
 
-		for (var i = 0; i < grid.length && h < 0; i++)
+	// Whether a sheet has a column called key in its first rows (where a header would be)
+	function hasHeaderCell(grid, key)
+	{
+		for (var i = 0; i < Math.min(grid.length, 50); i++)
 		{
-			if ((grid[i] || []).filter(function(c) { return String(c != null ? c : '').trim() != ''; }).length >= 2)
+			if ((grid[i] || []).some(function(c) { return cellText(c) == key; })) return true;
+		}
+
+		return false;
+	}
+
+	// The header row: the row with the linked key column (keyHint, e.g. "Stream") if there is one; else the
+	// first row with a short "Stream…" or "Tag…" cell; else the first row with at least two filled cells.
+	// Title and note rows above the header are skipped.
+	function headerIndex(grid, keyHint)
+	{
+		var i, n = Math.min(grid.length, 50);
+
+		if (keyHint)
+		{
+			for (i = 0; i < n; i++)
 			{
-				h = i;
+				if (filledCount(grid[i]) >= 2 && (grid[i] || []).some(function(c) { return cellText(c) == keyHint; })) return i;
 			}
 		}
+
+		for (i = 0; i < n; i++)
+		{
+			if (filledCount(grid[i]) >= 2 && (grid[i] || []).some(function(c) { var t = cellText(c); return t.length <= 24 && /^(stream|tag)\b/i.test(t); })) return i;
+		}
+
+		for (i = 0; i < grid.length; i++)
+		{
+			if (filledCount(grid[i]) >= 2) return i;
+		}
+
+		return -1;
+	}
+
+	// Turns the rows under the header into objects. Keeps a list of formula cells that have no saved
+	// result (noResult), since they read as blank.
+	function gridToTable(grid, keyHint)
+	{
+		var h = headerIndex(grid, keyHint);
 
 		if (h < 0)
 		{
@@ -4127,7 +4198,7 @@ Draw.loadPlugin(function(ui)
 		var seen = {};
 		var columns = grid[h].map(function(c, i)
 		{
-			var name = String(c != null ? c : '').trim() || 'Column ' + (i + 1);
+			var name = cellText(c) || 'Column ' + (i + 1);
 
 			while (seen[name]) name += ' (2)';
 			seen[name] = true;
@@ -4140,7 +4211,7 @@ Draw.loadPlugin(function(ui)
 		{
 			var line = grid[r] || [];
 
-			if (line.some(function(c) { return String(c != null ? c : '').trim() != ''; }))
+			if (line.some(function(c) { return cellText(c) != ''; }))
 			{
 				var obj = {_row: r + 1};
 				columns.forEach(function(c, i) { obj[c] = (line[i] != null) ? line[i] : ''; });
@@ -4148,15 +4219,20 @@ Draw.loadPlugin(function(ui)
 			}
 		}
 
-		return {columns: columns, rows: rows};
+		var noResult = (grid.noResult || []).filter(function(x) { return x.r > h && columns[x.c] != null; })
+			.map(function(x) { return {row: x.r + 1, col: columns[x.c]}; });
+
+		return {columns: columns, rows: rows, noResult: noResult};
 	}
 
-	async function readTable(bytes, fileName, sheetName)
+	// keyHint: the linked key column ("Stream", "Tag"). With it, a linked sheet that has been renamed is
+	// found again by that column (movedFrom: its old name); without it, the sheet is guessed.
+	async function readTable(bytes, fileName, sheetName, keyHint)
 	{
 		if (/\.csv$/i.test(fileName))
 		{
 			var text = new TextDecoder().decode(bytes).replace(/^﻿/, '');
-			var t = gridToTable(parseCSV(text));
+			var t = gridToTable(parseCSV(text), keyHint);
 			t.file = fileName;
 			t.sheet = '';
 			t.sheets = [];
@@ -4165,11 +4241,38 @@ Draw.loadPlugin(function(ui)
 		}
 
 		var x = await openXlsx(bytes);
-		var sheet = (sheetName && x.sheets.indexOf(sheetName) >= 0) ? sheetName : guessSheet(x.sheets);
-		var t2 = gridToTable(await x.readSheet(sheet));
+		var sheet = sheetName, moved = null;
+
+		if (!sheetName || x.sheets.indexOf(sheetName) < 0)
+		{
+			if (sheetName && keyHint)
+			{
+				sheet = null;
+
+				for (var i = 0; i < x.sheets.length && sheet == null; i++)
+				{
+					if (hasHeaderCell(await x.readSheet(x.sheets[i]), keyHint)) sheet = x.sheets[i];
+				}
+
+				if (sheet == null)
+				{
+					throw new Error('the sheet “' + sheetName + '” is no longer in ' + fileName + ', and no other sheet has a “' + keyHint +
+						'” column. Open Connect tables to choose the sheet.');
+				}
+
+				moved = sheetName;
+			}
+			else
+			{
+				sheet = guessSheet(x.sheets);
+			}
+		}
+
+		var t2 = gridToTable(await x.readSheet(sheet), keyHint);
 		t2.file = fileName;
 		t2.sheet = sheet;
 		t2.sheets = x.sheets;
+		t2.movedFrom = moved;
 
 		return t2;
 	}
@@ -4698,6 +4801,75 @@ Draw.loadPlugin(function(ui)
 		return out;
 	}
 
+	var lastWarnings = '';
+
+	// Things in the workbook that are read in a way the student may not expect: text in number columns
+	// (read as blank), stream numbers or tags with more than one row (the first is used) and formulas
+	// with no saved result (read as blank). Each is a sentence.
+	function tableWarnings(table, cfg, eqTable)
+	{
+		var out = [], text = [], dups = [], noResult = [];
+
+		var check = function(t, keyCol, cols, norm, name)
+		{
+			if (t == null || !keyCol)
+			{
+				return;
+			}
+
+			var rowsOf = {};
+
+			t.rows.forEach(function(r)
+			{
+				var raw = cellText(r[keyCol]), k = norm(raw);
+
+				if (k == '')
+				{
+					return;
+				}
+
+				(rowsOf[k] = rowsOf[k] || {raw: raw, rows: []}).rows.push(r._row);
+				cols.forEach(function(c)
+				{
+					var v = cellText(r[c]);
+
+					if (v != '' && num(r[c]) == null) text.push(name + ' ' + raw + ' \u201c' + v + '\u201d in ' + c);
+				});
+			});
+
+			Object.keys(rowsOf).forEach(function(k)
+			{
+				var o = rowsOf[k];
+
+				if (o.rows.length > 1) dups.push(name + ' ' + o.raw + ' is in rows ' + o.rows.join(' and ') + ' of ' + (t.sheet || t.file) +
+					'; row ' + o.rows[0] + ' is used.');
+			});
+
+			(t.noResult || []).forEach(function(x) { if (cols.indexOf(x.col) >= 0) noResult.push((t.sheet || t.file) + ' row ' + x.row + ', ' + x.col); });
+		};
+
+		check(table, cfg.pfdKeyCol, STREAM_COLS.map(function(c) { return cfg[c[3]]; }).filter(function(c) { return c && hasCol(table, c); }), keyNorm, 'stream');
+		check(eqTable, cfg.pfdEqKeyCol, ENERGY.map(function(e) { return cfg[e.col]; }).filter(function(c) { return c && hasCol(eqTable, c); }), tagNorm, 'unit');
+
+		if (text.length)
+		{
+			out.push('Not numbers, so read as blank: ' + text.slice(0, 4).join('; ') + (text.length > 4 ? ' and ' + (text.length - 4) + ' more' : '') + '.');
+		}
+
+		if (dups.length)
+		{
+			out.push(dups.slice(0, 3).join(' ').replace(/^stream/, 'Stream').replace(/^unit/, 'Unit') + (dups.length > 3 ? ' (and ' + (dups.length - 3) + ' more)' : ''));
+		}
+
+		if (noResult.length)
+		{
+			out.push((noResult.length == 1 ? 'A formula has' : noResult.length + ' formulas have') + ' no saved result, so ' + (noResult.length == 1 ? 'it reads' : 'they read') +
+				' as blank: ' + noResult.slice(0, 3).join('; ') + (noResult.length > 3 ? '; …' : '') + '. Open the workbook in Excel and save it.');
+		}
+
+		return out;
+	}
+
 	// The sync message. quiet (auto-sync): only what changed, including streams and units that lost or
 	// found their row; '' if nothing did. Otherwise the full picture, including every stream with no row.
 	function syncSummary(res, quiet)
@@ -4793,7 +4965,7 @@ Draw.loadPlugin(function(ui)
 
 		if (eqSameFile(cfg))
 		{
-			t = await readTable(bytes, tableSource.name, cfg.pfdEqSheet);
+			t = await readTable(bytes, tableSource.name, cfg.pfdEqSheet, cfg.pfdEqKeyCol);
 		}
 		else
 		{
@@ -4805,12 +4977,13 @@ Draw.loadPlugin(function(ui)
 			}
 
 			eqSource = src;
-			t = await readTable(await readSource(src), src.name, cfg.pfdEqSheet);
+			t = await readTable(await readSource(src), src.name, cfg.pfdEqSheet, cfg.pfdEqKeyCol);
 		}
 
-		if (cfg.pfdEqSheet && t.sheet != cfg.pfdEqSheet)
+		if (t.movedFrom != null)
 		{
-			throw new Error('the sheet “' + cfg.pfdEqSheet + '” is no longer in ' + t.file + '. Open Connect tables to choose it again.');
+			setCfg({pfdEqSheet: t.sheet});
+			cfg.pfdEqSheet = t.sheet;
 		}
 
 		t.rematch = rematch(t.columns, cfg, EQ_MAP_KEYS);
@@ -4852,8 +5025,17 @@ Draw.loadPlugin(function(ui)
 		try
 		{
 			var bytes = await readSource(tableSource);
-			var table = await readTable(bytes, tableSource.name, cfg.pfdTableSheet);
+			var table = await readTable(bytes, tableSource.name, cfg.pfdTableSheet, cfg.pfdKeyCol);
 			lastTable = table;
+			var movedSheets = [];
+
+			// A renamed stream sheet, found again by its Stream column
+			if (table.movedFrom != null)
+			{
+				movedSheets.push('\u201c' + table.movedFrom + '\u201d is now \u201c' + table.sheet + '\u201d');
+				setCfg({pfdTableSheet: table.sheet});
+				cfg = getCfg();
+			}
 
 			// A header whose unit was changed ("Mass flow (t/h)") is the same column under a new name
 			var rm = rematch(table.columns, cfg, STREAM_MAP_KEYS);
@@ -4888,11 +5070,17 @@ Draw.loadPlugin(function(ui)
 
 			if (isEqLinked(cfg))
 			{
+				var eqSheetWas = cfg.pfdEqSheet;
 				eqTable = await readEqTable(cfg, bytes);
 
 				if (eqTable == null)
 				{
 					return;
+				}
+
+				if (eqTable.movedFrom != null)
+				{
+					movedSheets.push('\u201c' + eqSheetWas + '\u201d is now \u201c' + eqTable.sheet + '\u201d');
 				}
 
 				lastEqTable = eqTable;
@@ -4910,10 +5098,15 @@ Draw.loadPlugin(function(ui)
 			var renamedCols = rm.renamed.concat((eqTable != null && eqTable.rematch) ? eqTable.rematch.renamed : []);
 			var missingCols = rm.missing.concat((eqTable != null && eqTable.rematch) ? eqTable.rematch.missing : []);
 			var q = function(list) { return list.map(function(c) { return '\u201c' + c + '\u201d'; }).join(', '); };
-			var extra = (renamedCols.length ? ' Reading renamed column' + (renamedCols.length > 1 ? 's ' : ' ') + renamedCols.join(', ') + '.' : '') +
+			var warnings = tableWarnings(table, getCfg(), eqTable), warnSig = warnings.join('|');
+			var extra = (movedSheets.length ? ' Reading renamed sheet' + (movedSheets.length > 1 ? 's: ' : ': ') + movedSheets.join(', ') + '.' : '') +
+				(renamedCols.length ? ' Reading renamed column' + (renamedCols.length > 1 ? 's ' : ' ') + renamedCols.join(', ') + '.' : '') +
 				(missingCols.length ? ' Not in the workbook any more, so their values were left as they were: ' + q(missingCols) +
 					'. Open Connect tables to choose those columns.' : '') +
-				(problems.length ? ' Not read: ' + problems.join(' ') : '');
+				(problems.length ? ' Not read: ' + problems.join(' ') : '') +
+				// Auto-sync repeats these only when they change; Sync now always shows them
+				((warnings.length && (!quiet || warnSig != lastWarnings)) ? ' Check the workbook: ' + warnings.join(' ') : '');
+			lastWarnings = warnSig;
 			var msg = syncSummary(res, quiet);
 
 			if (msg != '' || extra != '')
@@ -5368,7 +5561,7 @@ Draw.loadPlugin(function(ui)
 				var srep = compare(ctx.table, mc);
 				var erep = ctx.eq.on ? compareEq(ctx.eq.table, mc) : null;
 				var changes = srep.changes.concat(erep ? erep.changes : []);
-				var problems = unitProblems(mc, ctx.eq.on);
+				var problems = unitProblems(mc, ctx.eq.on).concat(tableWarnings(ctx.table, mc, ctx.eq.on ? ctx.eq.table : null));
 				var review = [problems.length ? el('div', {class: 'pfd-box pfd-missing'}, problems.map(function(p) { return el('div', {}, [p]); })) : null,
 					el('div', {}, [el('b', {style: 'font-size:18px'}, [srep.matched.length + ' of ' + allStreams().length]), ' streams on this page have a matching row.']),
 					el('div', {class: 'pfd-row2'}, [
@@ -6203,7 +6396,7 @@ Draw.loadPlugin(function(ui)
 		{
 			try
 			{
-				ctx.table = await readTable(await readSource(src), src.name, cfg.pfdTableSheet);
+				ctx.table = await readTable(await readSource(src), src.name, cfg.pfdTableSheet, cfg.pfdKeyCol);
 				ctx.source = src;
 				ctx.err = '';
 			}
@@ -6341,7 +6534,7 @@ Draw.loadPlugin(function(ui)
 
 					// Work from the file as it is now, in case it changed since the dialog opened
 					var original = await readSource(src);
-					var current = await readTable(original, src.name, cfg.pfdTableSheet);
+					var current = await readTable(original, src.name, cfg.pfdTableSheet, cfg.pfdKeyCol);
 					var tp = tablePlan(current, cfg.pfdKeyCol, plan);
 					var updated = await rewriteKeys(original, src.name, current.sheet, cfg.pfdKeyCol, current.columns, tp.changes);
 
@@ -6362,7 +6555,7 @@ Draw.loadPlugin(function(ui)
 						downloadBytes(updated, src.name);
 					}
 
-					newTable = await readTable(updated, src.name, cfg.pfdTableSheet);
+					newTable = await readTable(updated, src.name, current.sheet, cfg.pfdKeyCol);
 				}
 				catch (e)
 				{
