@@ -1,7 +1,8 @@
 /**
  * PFD Tools: a draw.io plugin for process flow diagrams in materials processing.
  *
- * Adds three tools under Extras > PFD Tools (and a PFD Tools menu where the menubar is shown):
+ * Adds three tools under Extras > PFD Tools (and a PFD Tools menu in the menubar, or in the "..." menu of
+ * draw.io's newer layout):
  *   1. Add equipment: palette of metallurgical symbols with auto-generated tags (F-203).
  *   2. Add stream: connects two units with a numbered stream carrying flow/temperature data.
  *   3. Connect tables: links stream numbers to rows in an .xlsx or .csv file and fills the
@@ -17,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.0';
+	var PFD_VERSION = '0.16.1';
 	var graph = ui.editor.graph;
 	var model = graph.model;
 
@@ -4093,6 +4094,13 @@ Draw.loadPlugin(function(ui)
 		return typeof electron !== 'undefined' && electron != null && typeof electron.request === 'function';
 	}
 
+	// Auto-sync needs a file the page can read again later: a desktop path, or a file handle from the
+	// File System Access API (Chrome and Edge). Firefox and Safari only give a one-off copy.
+	function canWatchFiles()
+	{
+		return hasElectron() || typeof window.showOpenFilePicker === 'function';
+	}
+
 	function electronRequest(msg)
 	{
 		return new Promise(function(resolve, reject) { electron.request(msg, resolve, reject); });
@@ -5494,7 +5502,7 @@ Draw.loadPlugin(function(ui)
 				rows: [[{v: 'About this workbook', s: 2}],
 					['Made by', 'PFD Tools ' + PFD_VERSION + ' from the diagram “' + title + '”. Linked sheets: ' + WB_STREAM_SHEET + ' and ' + WB_EQ_SHEET + '.'],
 					['How to use', 'Do your calculations anywhere in this workbook (other sheets are fine) and put the results in the shaded cells. ' +
-						'Save, then sync in draw.io (auto-sync does it when you save).'],
+						'Save, then use Sync now in draw.io' + (canWatchFiles() ? ' (or let auto-sync do it when you save).' : '.')],
 					['Keep', 'The header rows and the Stream and Tag columns: they are how rows are matched to the diagram. You can add columns; ' +
 						'they are ignored. Don’t rename the two sheets.'],
 					['From / To', 'Copied from the diagram when this workbook was made. They are not updated afterwards.'],
@@ -6393,7 +6401,8 @@ Draw.loadPlugin(function(ui)
 
 		if (linked)
 		{
-			ui.menus.addMenuItems(menu, ['pfdSyncTable', 'pfdAutoSync'].concat(isEqLinked() ? ['pfdDisconnectEquipment'] : [], ['pfdDisconnectTable']), parent);
+			ui.menus.addMenuItems(menu, ['pfdSyncTable'].concat(canWatchFiles() ? ['pfdAutoSync'] : [],
+				isEqLinked() ? ['pfdDisconnectEquipment'] : [], ['pfdDisconnectTable']), parent);
 		}
 
 		ui.menus.addMenuItems(menu, ['-', 'pfdShowValues', 'pfdTidyLabels', 'pfdEnergySettings'], parent);
@@ -6412,6 +6421,22 @@ Draw.loadPlugin(function(ui)
 		extrasMenu.funct = function(menu, parent)
 		{
 			extrasFunct.apply(this, arguments);
+			ui.menus.addMenuItems(menu, ['-'], parent);
+			ui.menus.addSubmenu('pfdTools', menu, parent);
+		};
+	}
+
+	// draw.io's newer layout (the default for new users on app.diagrams.net from 32.8) has no menubar
+	// and no Extras menu; its "..." menu is simpleMore
+	var moreMenu = ui.menus.get('simpleMore');
+
+	if (moreMenu != null)
+	{
+		var moreFunct = moreMenu.funct;
+
+		moreMenu.funct = function(menu, parent)
+		{
+			moreFunct.apply(this, arguments);
 			ui.menus.addMenuItems(menu, ['-'], parent);
 			ui.menus.addSubmenu('pfdTools', menu, parent);
 		};

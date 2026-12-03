@@ -88,7 +88,7 @@ it, but it doesn't hurt to give it.
 ```
 No account or login is needed.
 1. Open https://app.diagrams.net. If asked where to save, choose "Device" or "Decide later".
-2. A "PFD Tools" menu appears between Extras and Help, and a "PFD Symbols" palette at the top of the shapes panel.
+2. A "PFD Symbols" palette appears at the top of the shapes panel. The PFD Tools menu is at the bottom of the "..." menu (top right) in draw.io's current default layout, or between Extras and Help in the classic layout.
 3. Drag a symbol from the palette: it gets an equipment tag (e.g. SH-101). Draw an arrow between two symbols and use PFD Tools > Make selected arrows into streams to number it.
 4. PFD Tools > Generate workbook shows the spreadsheet export.
 The extension sends no network requests.
@@ -99,3 +99,47 @@ The extension sends no network requests.
 1. Bump `PFD_VERSION` in `plugin/pfd-tools.js` (the store needs a higher version each time).
 2. `python3 build_extension.py`, then upload the new `-store.zip` under Package › Upload new package.
 3. Each update goes through review again (usually a few days).
+
+## Firefox (addons.mozilla.org)
+
+**Where:** https://addons.mozilla.org/developers/ › Submit a New Add-on. It needs a free Mozilla
+account with two-step verification.
+
+**Upload:** `dist/PFD-Tools-extension-<version>-firefox.zip` (from `python3 build_extension.py`).
+Its manifest carries the add-on ID `pfd-tools@jarrod-angove.github.io`, Firefox 140 or later,
+and `data_collection_permissions: none`, which Firefox shows at install as "no data collected".
+
+**Distribution:** "On this site" (listed). Firefox has no link-only option like Chrome's
+Unlisted. The alternative, "On your own", gives a signed `.xpi` to host yourself, and updates
+then need extra setup.
+
+**Source code:** answer No when asked whether source code is needed. The package is plain,
+readable JavaScript with no minifier or bundler; `pfd-tools.js` is `plugin/pfd-tools.js` with a
+short wrapper. If a reviewer asks, point to the GitHub repo.
+
+**Listing fields:**
+
+| Field | Value |
+|---|---|
+| Name | PFD Tools – Process Flow Diagrams |
+| Summary (250 characters max) | Same as the Chrome summary above |
+| Description | Same as the Chrome description, plus the Firefox note below |
+| Categories | Other (addons.mozilla.org has no education category) |
+| Homepage | https://github.com/Jarrod-Angove/pfd-tools-extension |
+| Support site | https://github.com/Jarrod-Angove/pfd-tools-extension/issues |
+| Privacy policy | Paste the text of `docs/privacy-policy.md` (Firefox asks for the text, or a link if offered) |
+| License | MIT |
+| Screenshots | The same five files as for Chrome |
+| Icon | `extension/icons/icon128.png` (Firefox takes it from the package) |
+
+Add this line to the end of the description for Firefox:
+
+```
+In Firefox, use Sync now after saving your spreadsheet (automatic re-reading needs Chrome or Edge).
+```
+
+**Notes to reviewer:** the same steps as for Chrome. In draw.io's newer layout, PFD Tools is at the
+bottom of the "…" menu.
+
+**Each update:** bump `PFD_VERSION`, rebuild, and upload the new `-firefox.zip` under the add-on's
+"Upload New Version".

@@ -1,6 +1,6 @@
 # PFD Tools – Process Flow Diagrams
 
-A Chrome and Edge extension that adds process flow diagram tools to draw.io
+A Chrome, Edge and Firefox extension that adds process flow diagram tools to draw.io
 (app.diagrams.net). It was built for a materials engineering capstone course, where student
 groups draw and document a process together.
 
@@ -26,8 +26,19 @@ It doesn't calculate mass or energy balances; that's left to the students.
 ## Installing
 
 - **Chrome Web Store:** link to come once the listing is approved.
-- **Developer mode:** build it (below), open `chrome://extensions`, turn on Developer mode,
-  click **Load unpacked** and choose `build/extension`. Then open https://app.diagrams.net.
+- **Firefox Add-ons:** link to come once the listing is approved.
+- **Developer mode (Chrome/Edge):** build it (below), open `chrome://extensions`, turn on
+  Developer mode, click **Load unpacked** and choose `build/extension`.
+- **Temporary add-on (Firefox):** build it, open `about:debugging#/runtime/this-firefox`, click
+  **Load Temporary Add-on** and choose `build/extension-firefox/manifest.json`. It lasts until
+  Firefox restarts.
+
+Then open https://app.diagrams.net. PFD Tools is in the menu bar (classic layout) or at the
+bottom of the "…" menu (draw.io's newer layout), and the PFD Symbols palette is at the top of
+the shapes panel.
+
+In Firefox, use Sync now after saving the spreadsheet: only Chrome and Edge can re-read it on
+their own.
 
 ## Building
 
@@ -41,6 +52,8 @@ plugin loader, and writes:
 - `build/extension/`: the unpacked extension.
 - `dist/PFD-Tools-extension-<version>.zip`: for loading unpacked.
 - `dist/PFD-Tools-extension-<version>-store.zip`: for the Chrome Web Store and Edge Add-ons.
+- `build/extension-firefox/` and `dist/PFD-Tools-extension-<version>-firefox.zip`: for Firefox
+  (the same code, with Firefox's add-on ID and data declaration in the manifest).
 
 The version comes from `PFD_VERSION` in `plugin/pfd-tools.js`. Icons are drawn in
 `extension/*.svg`; `python3 extension/make_icons.py` renders them with Chrome.

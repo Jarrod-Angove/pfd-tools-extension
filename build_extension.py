@@ -7,7 +7,9 @@ app.diagrams.net only loads its own built-in plugins and its content security po
 scripts from anywhere else. An extension's content script is exempt from both, so this one
 runs the unchanged plugin inside the page. Writes build/extension/ (load it unpacked) and
 dist/PFD-Tools-extension-<version>.zip (Chrome and Edge, load unpacked) for students and
-dist/PFD-Tools-extension-<version>-store.zip to upload to the Chrome Web Store or Edge Add-ons.
+dist/PFD-Tools-extension-<version>-store.zip to upload to the Chrome Web Store or Edge Add-ons,
+and build/extension-firefox/ and dist/PFD-Tools-extension-<version>-firefox.zip for Firefox
+(addons.mozilla.org).
 """
 import json
 import os
@@ -20,7 +22,17 @@ PLUGIN = os.path.join(ROOT, 'plugin', 'pfd-tools.js')
 ICONS = os.path.join(ROOT, 'extension', 'icons')  # made by extension/make_icons.py
 ICON_SIZES = (16, 32, 48, 128)
 NAME = 'PFD Tools \u2013 Process Flow Diagrams'
+
+# Firefox needs a fixed add-on ID, and new add-ons on addons.mozilla.org must declare what data they
+# collect (none). Content scripts in the page's own world need Firefox 128; the data declaration
+# is understood from Firefox 140.
+GECKO = {
+    'id': 'pfd-tools@jarrod-angove.github.io',
+    'strict_min_version': '140.0',
+    'data_collection_permissions': {'required': ['none']},
+}
 OUT = os.path.join(ROOT, 'build', 'extension')
+OUT_FIREFOX = os.path.join(ROOT, 'build', 'extension-firefox')
 DIST = os.path.join(ROOT, 'dist')
 
 # The plugin calls Draw.loadPlugin as soon as it runs. draw.io defines Draw while it starts
@@ -138,7 +150,21 @@ def main():
         for name in ['manifest.json', 'pfd-tools.js'] + ['icons/icon%d.png' % n for n in ICON_SIZES]:
             z.write(os.path.join(OUT, name), name)
 
-    print('Wrote %s, %s and %s' % tuple(os.path.relpath(p, ROOT) for p in (OUT, zpath, spath)))
+    # Firefox: same files, plus browser_specific_settings in the manifest
+    if os.path.exists(OUT_FIREFOX):
+        shutil.rmtree(OUT_FIREFOX)
+    shutil.copytree(OUT, OUT_FIREFOX, ignore=shutil.ignore_patterns('Install.txt'))
+    with open(os.path.join(OUT_FIREFOX, 'manifest.json'), 'w', encoding='utf-8') as f:
+        json.dump(dict(manifest, browser_specific_settings={'gecko': GECKO}), f, indent=2)
+        f.write('\n')
+
+    fpath = os.path.join(DIST, 'PFD-Tools-extension-%s-firefox.zip' % version)
+    with zipfile.ZipFile(fpath, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name in ['manifest.json', 'pfd-tools.js'] + ['icons/icon%d.png' % n for n in ICON_SIZES]:
+            z.write(os.path.join(OUT_FIREFOX, name), name)
+
+    for path in (OUT, zpath, spath, OUT_FIREFOX, fpath):
+        print('Wrote ' + os.path.relpath(path, ROOT))
 
 
 if __name__ == '__main__':
