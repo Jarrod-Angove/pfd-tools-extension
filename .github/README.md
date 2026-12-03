@@ -17,7 +17,8 @@ groups draw and document a process together.
   reaction heat and heat duty (W, R, Q) for each unit.
 - **Spreadsheet link:** connect a stream table and an equipment energy table (.xlsx or .csv)
   and update every label in one step. Generate workbook turns a sketch into a ready-to-fill
-  spreadsheet.
+  spreadsheet. Group members can each sync from their own copy: a sync applies only the rows that
+  copy changed, and asks before replacing a groupmate's newer values.
 - Display units and rounding, split and merge points, off-page connectors, dark mode, and
   draw.io's real-time collaboration on Google Drive or OneDrive.
 

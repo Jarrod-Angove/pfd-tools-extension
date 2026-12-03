@@ -18,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.5';
+	var PFD_VERSION = '0.16.6';
 
 	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
 	// extension build puts a placeholder with starting: true here while this copy waits to run.
@@ -4726,11 +4726,22 @@ Draw.loadPlugin(function(ui)
 	}
 
 	// Writes table values into every stream (and unit, given an equipment table) as one undoable step
-	function applyTable(table, cfg, eqTable)
+	// only: {s: {stream key: true}, e: {tag key: true}} to apply just those rows (the rows this copy of the
+	// workbook changed); the other differences are returned as kept. null applies every row.
+	function applyTable(table, cfg, eqTable, only)
 	{
 		var report = compare(table, cfg);
 		var eqReport = (eqTable != null) ? compareEq(eqTable, cfg) : null;
-		var changed = [], lost = [], found = [], lostUnits = [], foundUnits = [];
+		var changed = [], lost = [], found = [], lostUnits = [], foundUnits = [], kept = [];
+
+		if (only != null)
+		{
+			var mineS = function(c) { return !!only.s[keyNorm(c.num)]; }, mineE = function(c) { return !!only.e[tagNorm(c.num)]; };
+			kept = report.changes.filter(function(c) { return !mineS(c); }).concat(eqReport ? eqReport.changes.filter(function(c) { return !mineE(c); }) : []);
+			report.changes = report.changes.filter(mineS);
+			if (eqReport) eqReport.changes = eqReport.changes.filter(mineE);
+		}
+
 		// Linked to missing ("no row any more") and the reverse, for the sync message
 		var track = function(c, key, lostList, foundList, fn)
 		{
@@ -4747,6 +4758,11 @@ Draw.loadPlugin(function(ui)
 		{
 			allStreams().forEach(function(e)
 			{
+				if (only != null && !only.s[keyNorm(attr(e, 'stream'))])
+				{
+					return;
+				}
+
 				var before = attr(e, 'label') + '|' + attr(e, 'tableStatus');
 				track(e, 'tableStatus', lost, found, function() { applyRowToStream(e, table, cfg); });
 
@@ -4761,6 +4777,11 @@ Draw.loadPlugin(function(ui)
 			{
 				allEquipment().forEach(function(c)
 				{
+					if (only != null && !only.e[tagNorm(attr(c, 'tag'))])
+					{
+						return;
+					}
+
 					track(c, 'eqStatus', lostUnits, foundUnits, function() { applyRowToEquipment(c, eqTable, cfg); });
 
 					if (eqReport.changes.some(function(ch) { return ch.cell === c; }))
@@ -4781,7 +4802,7 @@ Draw.loadPlugin(function(ui)
 			model.endUpdate();
 		}
 
-		return {report: report, eqReport: eqReport, changed: changed, lost: lost, found: found, lostUnits: lostUnits, foundUnits: foundUnits};
+		return {report: report, eqReport: eqReport, changed: changed, lost: lost, found: found, lostUnits: lostUnits, foundUnits: foundUnits, kept: kept};
 	}
 
 	// Mapped columns that won't be read, or are read without a unit in the header
@@ -5002,6 +5023,134 @@ Draw.loadPlugin(function(ui)
 		return t;
 	}
 
+	// --- Which rows this computer's copy changed ---
+	// Each student may sync from their own copy of the workbook. Each computer remembers what it last read
+	// from its copy (in this browser's storage, for each diagram page), and a sync applies only the rows
+	// that copy has changed since: added, edited or deleted. Rows it hasn't changed are left as the diagram
+	// has them, so a groupmate's newer values aren't replaced by an older copy's.
+
+	var SNAP_KEY = '.pfd-tools-sync-rows';
+
+	function snapId(cfg)
+	{
+		var f = (typeof ui.getCurrentFile === 'function') ? ui.getCurrentFile() : null;
+		var fid = (f != null && typeof f.getHash === 'function' && f.getHash()) || (f != null && typeof f.getTitle === 'function' && f.getTitle()) || '';
+
+		return [fid, (ui.currentPage != null) ? ui.currentPage.getId() : '', cfg.pfdTableFile].join('|');
+	}
+
+	function loadSnaps()
+	{
+		try { return JSON.parse(localStorage.getItem(SNAP_KEY) || '{}') || {}; } catch (e) { return {}; }
+	}
+
+	// What each row holds, in stored units, so a header's unit change isn't taken for an edit
+	function rowSigs(t, cfg, eq)
+	{
+		var out = {};
+
+		if (t == null)
+		{
+			return out;
+		}
+
+		if (!eq)
+		{
+			var units = streamColUnits(cfg, t), cols = extraCols(cfg);
+
+			t.rows.forEach(function(r)
+			{
+				var k = keyNorm(r[cfg.pfdKeyCol]);
+
+				if (k != '' && out[k] == null)
+				{
+					var v = rowValues(r, cfg, units);
+					out[k] = JSON.stringify([v.flow, v.temp, v.pressure, v.gauge, v.enthalpy, v.duty, v.phase,
+						cols.map(function(c) { return hasCol(t, c) ? cellText(r[c]) : null; })]);
+				}
+			});
+		}
+		else
+		{
+			var eu = eqColUnits(cfg, t);
+
+			t.rows.forEach(function(r)
+			{
+				var k = tagNorm(r[cfg.pfdEqKeyCol]);
+
+				if (k != '' && out[k] == null)
+				{
+					var v = eqRowValues(r, cfg, eu);
+					out[k] = JSON.stringify([v.W, v.R, v.Q]);
+				}
+			});
+		}
+
+		return out;
+	}
+
+	function saveSnap(cfg, table, eqTable)
+	{
+		var all = loadSnaps(), id = snapId(cfg);
+		all[id] = {t: Date.now(), s: rowSigs(table, cfg, false), e: (eqTable != null) ? rowSigs(eqTable, cfg, true) : ((all[id] && all[id].e) || {})};
+		Object.keys(all).sort(function(a, b) { return all[b].t - all[a].t; }).slice(60).forEach(function(k) { delete all[k]; });
+
+		try { localStorage.setItem(SNAP_KEY, JSON.stringify(all)); } catch (e) { /* storage full or blocked: every row counts as changed */ }
+	}
+
+	// The rows this copy changed since this computer last read it, as applyTable's "only"; null if it
+	// hasn't read this workbook for this page before
+	function changedRows(cfg, table, eqTable)
+	{
+		var snap = loadSnaps()[snapId(cfg)];
+
+		if (snap == null)
+		{
+			return null;
+		}
+
+		var diff = function(now, was)
+		{
+			var out = {};
+			Object.keys(now).forEach(function(k) { if (now[k] !== was[k]) out[k] = true; });
+			Object.keys(was).forEach(function(k) { if (now[k] == null) out[k] = true; });
+
+			return out;
+		};
+
+		return {s: diff(rowSigs(table, cfg, false), snap.s || {}), e: (eqTable != null) ? diff(rowSigs(eqTable, cfg, true), snap.e || {}) : {}};
+	}
+
+	var lastKept = '', keptChosen = '';
+
+	// Rows the diagram has other values for, which this copy hasn't changed since this computer last read
+	// it. Sync now asks which to keep.
+	// first: this computer hasn't synced this page from a copy before, so it can't tell which rows were changed
+	function askAboutKept(kept, table, eqTable, file, sig, first)
+	{
+		var shown = kept.slice(0, 12).map(function(c)
+		{
+			return el('li', {}, [el('b', {}, [/^\d/.test(c.num) ? 'Stream ' + c.num : c.num]), ' ' + (c.unit || '') + ': diagram ',
+				el('b', {}, [c.old || 'blank']), ', your copy ', el('b', {}, [c.val || 'blank'])]);
+		});
+
+		showDialog('Your copy of ' + file + ' differs from the diagram', null, el('div', {class: 'pfd-form'}, [
+			el('div', {class: 'pfd-msg'}, [first ? 'These values on the diagram don\u2019t match your copy of the workbook. This computer hasn\u2019t synced ' +
+				'this diagram before, so PFD Tools can\u2019t tell whether they\u2019re your changes or newer values a groupmate synced from their copy.' :
+				'These values on the diagram don\u2019t match your copy of the workbook, and you haven\u2019t changed those rows ' +
+				'since you last synced. They may be newer values a groupmate synced from their copy.']),
+			el('ul', {class: 'pfd-changes'}, shown.concat(kept.length > 12 ? [el('li', {}, ['and ' + (kept.length - 12) + ' more'])] : [])),
+			el('div', {class: 'pfd-msg pfd-hint'}, ['Keeping the diagram\u2019s values leaves your copy as it is; copy those values into it when you can. ' +
+				'Rows you change in your copy are always applied. Use my copy applies every row of your copy, including rows a groupmate deleted.'])]),
+			[button('Use my copy', function()
+			{
+				ui.hideDialog();
+				var res = applyTable(table, getCfg(), eqTable);
+				toast(syncSummary(res, false));
+				flash(res.changed);
+			}), button('Keep the diagram\u2019s values', function() { ui.hideDialog(); keptChosen = sig; }, true)], 520, 440);
+	}
+
 	async function syncNow(quiet)
 	{
 		var cfg = getCfg();
@@ -5086,7 +5235,11 @@ Draw.loadPlugin(function(ui)
 				lastEqTable = eqTable;
 			}
 
-			var res = applyTable(table, getCfg(), eqTable);
+			// Only the rows this copy changed. A first sync on this computer (nothing remembered yet) applies
+			// everything when it's automatic, and asks about the differences when the student asked for it.
+			var only = changedRows(getCfg(), table, eqTable), firstHere = only == null;
+			var res = applyTable(table, getCfg(), eqTable, (only == null && quiet) ? null : (only || {s: {}, e: {}}));
+			saveSnap(getCfg(), table, eqTable);
 
 			// After the diagram is reopened, the first sync is what gets the file back: watch it again
 			if (getCfg().pfdAutoSync == '1' && watching.length == 0 && tableSource.kind != 'once' && canWatchFiles())
@@ -5108,6 +5261,17 @@ Draw.loadPlugin(function(ui)
 				((warnings.length && (!quiet || warnSig != lastWarnings)) ? ' Check the workbook: ' + warnings.join(' ') : '');
 			lastWarnings = warnSig;
 			var msg = syncSummary(res, quiet);
+			var keptSig = res.kept.map(function(c) { return c.num + c.unit + c.val; }).join('|');
+
+			// Auto-sync mentions them when they change; Sync now asks, unless the student already chose to keep these
+			if (res.kept.length && ((quiet && keptSig != lastKept) || (!quiet && keptSig == keptChosen)))
+			{
+				var keptNames = res.kept.map(function(c) { return c.num; }).filter(function(n, i, a) { return a.indexOf(n) == i; });
+				extra += ' Kept the diagram\u2019s values for ' + keptNames.join(', ') + ': your copy differs but you haven\u2019t changed ' +
+					(keptNames.length == 1 ? 'that row' : 'those rows') + ' since your last sync. Use Sync now to choose.';
+			}
+
+			lastKept = keptSig;
 
 			if (msg != '' || extra != '')
 			{
@@ -5115,6 +5279,11 @@ Draw.loadPlugin(function(ui)
 			}
 
 			flash(res.changed);
+
+			if (res.kept.length && !quiet && keptSig != keptChosen)
+			{
+				askAboutKept(res.kept, table, eqTable, table.file, keptSig, firstHere);
+			}
 		}
 		catch (e)
 		{
@@ -5644,6 +5813,7 @@ Draw.loadPlugin(function(ui)
 			// The other pages use the same tables; each one syncs when it's next opened
 			var others = (ctx.allPages !== false) ? linkOtherPages(values) : 0;
 			var res = applyTable(ctx.table, getCfg(), lastEqTable);
+			saveSnap(getCfg(), ctx.table, lastEqTable);
 			ui.hideDialog();
 			var linked = allStreams().filter(function(e) { return streamStatus(e) == 'linked'; }).length;
 			var units = allEquipment().filter(function(c) { return attr(c, 'eqStatus') == 'linked'; }).length;
@@ -6080,8 +6250,10 @@ Draw.loadPlugin(function(ui)
 		setCfg(values);
 		// The workbook covers every page, so every page links to it
 		linkOtherPages(values);
+		var res = applyTable(table, getCfg(), eq);
+		saveSnap(getCfg(), table, eq);
 
-		return applyTable(table, getCfg(), eq);
+		return res;
 	}
 
 	function openGenerateWorkbook()
@@ -6591,6 +6763,7 @@ Draw.loadPlugin(function(ui)
 					}
 
 					applyTable(newTable, getCfg());
+					saveSnap(getCfg(), newTable, lastEqTable);
 				}
 			}
 			finally
