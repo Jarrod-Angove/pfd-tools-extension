@@ -18,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.2';
+	var PFD_VERSION = '0.16.3';
 
 	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
 	// extension build puts a placeholder with starting: true here while this copy waits to run.
@@ -45,105 +45,103 @@ Draw.loadPlugin(function(ui)
 	// Equipment library
 	// ---------------------------------------------------------------------------------
 
-	var AREAS = [
-		{n: 100, label: '100 · Scrap preparation'},
-		{n: 200, label: '200 · Melting & treatment'},
-		{n: 300, label: '300 · Casting'},
-		{n: 400, label: '400 · Gas handling'},
-		{n: 500, label: '500 · Utilities'}
-	];
+	// Plant areas give a tag its first digit (F-203 is in area 200). Every process divides its plant
+	// differently, so the areas aren't named, and every new unit starts in area 100 until the
+	// student sets its area.
+	var AREAS = [100, 200, 300, 400, 500, 600, 700, 800, 900].map(function(n) { return {n: n, label: 'Area ' + n}; });
+	var DEFAULT_AREA = 100;
 
 	var TYPES = {
-		shredder: {label: 'Shredder', prefix: 'SH', group: 'Scrap preparation', w: 96, h: 72, area: 100, course: true},
-		magsep: {label: 'Magnetic separator', prefix: 'MS', group: 'Scrap preparation', w: 96, h: 72, area: 100, course: true},
-		eddy: {label: 'Eddy current separator', prefix: 'EC', group: 'Scrap preparation', w: 96, h: 72, area: 100, course: true},
-		kiln: {label: 'Delacquering kiln', prefix: 'K', group: 'Scrap preparation', w: 112, h: 64, area: 100, course: true},
-		rotary: {label: 'Rotary furnace', prefix: 'F', group: 'Melting & treatment', w: 120, h: 76, area: 200, course: true},
-		reverb: {label: 'Reverberatory furnace', prefix: 'F', group: 'Melting & treatment', w: 124, h: 84, area: 200, course: true},
-		induction: {label: 'Induction furnace', prefix: 'F', group: 'Melting & treatment', w: 84, h: 84, area: 200, course: true},
-		holding: {label: 'Holding furnace', prefix: 'F', group: 'Melting & treatment', w: 100, h: 72, area: 200, course: true},
-		degasser: {label: 'Rotary degasser', prefix: 'DG', group: 'Melting & treatment', w: 96, h: 76, area: 200, course: true},
-		filter: {label: 'Ceramic foam filter', prefix: 'FL', group: 'Melting & treatment', w: 80, h: 64, area: 200, course: true},
-		ladle: {label: 'Transfer ladle', prefix: 'L', group: 'Casting', w: 80, h: 76, area: 300, course: true},
-		dccaster: {label: 'DC caster', prefix: 'CS', group: 'Casting', w: 96, h: 84, area: 300, course: true},
-		yard: {label: 'Product storage (ingot yard)', prefix: 'YD', group: 'Casting', w: 100, h: 64, area: 300, course: true},
+		shredder: {label: 'Shredder', prefix: 'SH', group: 'Scrap preparation', w: 96, h: 72, course: true},
+		magsep: {label: 'Magnetic separator', prefix: 'MS', group: 'Scrap preparation', w: 96, h: 72, course: true},
+		eddy: {label: 'Eddy current separator', prefix: 'EC', group: 'Scrap preparation', w: 96, h: 72, course: true},
+		kiln: {label: 'Delacquering kiln', prefix: 'K', group: 'Scrap preparation', w: 112, h: 64, course: true},
+		rotary: {label: 'Rotary furnace', prefix: 'F', group: 'Melting & treatment', w: 120, h: 76, course: true},
+		reverb: {label: 'Reverberatory furnace', prefix: 'F', group: 'Melting & treatment', w: 124, h: 84, course: true},
+		induction: {label: 'Induction furnace', prefix: 'F', group: 'Melting & treatment', w: 84, h: 84, course: true},
+		holding: {label: 'Holding furnace', prefix: 'F', group: 'Melting & treatment', w: 100, h: 72, course: true},
+		degasser: {label: 'Rotary degasser', prefix: 'DG', group: 'Melting & treatment', w: 96, h: 76, course: true},
+		filter: {label: 'Ceramic foam filter', prefix: 'FL', group: 'Melting & treatment', w: 80, h: 64, course: true},
+		ladle: {label: 'Transfer ladle', prefix: 'L', group: 'Casting', w: 80, h: 76, course: true},
+		dccaster: {label: 'DC caster', prefix: 'CS', group: 'Casting', w: 96, h: 84, course: true},
+		yard: {label: 'Product storage (ingot yard)', prefix: 'YD', group: 'Casting', w: 100, h: 64, course: true},
 		// Casting (added 0.14.0): loosely after textbook and patent schematics of foundry equipment
-		sandMould: {label: 'Sand mould (cope and drag)', prefix: 'MD', group: 'Casting', w: 96, h: 80, area: 300, course: true},
-		muller: {label: 'Sand muller / mixer', prefix: 'MU', group: 'Casting', w: 92, h: 76, area: 300, course: true},
-		shakeout: {label: 'Shakeout grate', prefix: 'SO', group: 'Casting', w: 104, h: 76, area: 300, course: true},
-		hpdc: {label: 'High-pressure die casting machine', prefix: 'DCM', group: 'Casting', w: 124, h: 72, area: 300, course: true},
-		gravityDie: {label: 'Permanent mould (gravity / tilt)', prefix: 'PM', group: 'Casting', w: 96, h: 84, area: 300, course: true},
-		centrifugal: {label: 'Centrifugal casting machine', prefix: 'CM', group: 'Casting', w: 120, h: 72, area: 300, course: true},
-		strandCaster: {label: 'Continuous caster (curved strand)', prefix: 'CC', group: 'Casting', w: 116, h: 104, area: 300, course: true},
+		sandMould: {label: 'Sand mould (cope and drag)', prefix: 'MD', group: 'Casting', w: 96, h: 80, course: true},
+		muller: {label: 'Sand muller / mixer', prefix: 'MU', group: 'Casting', w: 92, h: 76, course: true},
+		shakeout: {label: 'Shakeout grate', prefix: 'SO', group: 'Casting', w: 104, h: 76, course: true},
+		hpdc: {label: 'High-pressure die casting machine', prefix: 'DCM', group: 'Casting', w: 124, h: 72, course: true},
+		gravityDie: {label: 'Permanent mould (gravity / tilt)', prefix: 'PM', group: 'Casting', w: 96, h: 84, course: true},
+		centrifugal: {label: 'Centrifugal casting machine', prefix: 'CM', group: 'Casting', w: 120, h: 72, course: true},
+		strandCaster: {label: 'Continuous caster (curved strand)', prefix: 'CC', group: 'Casting', w: 116, h: 104, course: true},
 		// Heat treatment (added 0.14.1): loosely after vendor and patent schematics of heat-treating lines
-		integralQuench: {label: 'Integral-quench batch furnace', prefix: 'HT', group: 'Heat treatment', w: 124, h: 88, area: 300, course: true},
-		quenchTank: {label: 'Quench tank (agitated)', prefix: 'QT', group: 'Heat treatment', w: 84, h: 84, area: 300, course: true},
-		vacuumFurnace: {label: 'Vacuum furnace (gas quench)', prefix: 'VF', group: 'Heat treatment', w: 124, h: 76, area: 300, course: true},
-		meshBelt: {label: 'Mesh-belt continuous furnace', prefix: 'BF', group: 'Heat treatment', w: 140, h: 64, area: 300, course: true},
-		ageingOven: {label: 'Ageing / tempering oven', prefix: 'OV', group: 'Heat treatment', w: 90, h: 80, area: 300, course: true},
-		saltBath: {label: 'Salt bath furnace', prefix: 'SBF', group: 'Heat treatment', w: 80, h: 86, area: 300, course: true},
-		inductionHardener: {label: 'Induction hardening station', prefix: 'IH', group: 'Heat treatment', w: 76, h: 100, area: 300, course: true},
+		integralQuench: {label: 'Integral-quench batch furnace', prefix: 'HT', group: 'Heat treatment', w: 124, h: 88, course: true},
+		quenchTank: {label: 'Quench tank (agitated)', prefix: 'QT', group: 'Heat treatment', w: 84, h: 84, course: true},
+		vacuumFurnace: {label: 'Vacuum furnace (gas quench)', prefix: 'VF', group: 'Heat treatment', w: 124, h: 76, course: true},
+		meshBelt: {label: 'Mesh-belt continuous furnace', prefix: 'BF', group: 'Heat treatment', w: 140, h: 64, course: true},
+		ageingOven: {label: 'Ageing / tempering oven', prefix: 'OV', group: 'Heat treatment', w: 90, h: 80, course: true},
+		saltBath: {label: 'Salt bath furnace', prefix: 'SBF', group: 'Heat treatment', w: 80, h: 86, course: true},
+		inductionHardener: {label: 'Induction hardening station', prefix: 'IH', group: 'Heat treatment', w: 76, h: 100, course: true},
 		// Polymers and composites (added 0.14.2): loosely after patent drawings and process schematics
-		injectionMoulding: {label: 'Injection moulding machine', prefix: 'IM', group: 'Polymers & composites', w: 144, h: 72, area: 300, course: true},
-		extruder: {label: 'Single-screw extruder', prefix: 'EX', group: 'Polymers & composites', w: 140, h: 64, area: 300, course: true},
-		blowMoulding: {label: 'Extrusion blow moulding', prefix: 'BM', group: 'Polymers & composites', w: 100, h: 100, area: 300, course: true},
-		compressionPress: {label: 'Compression moulding press', prefix: 'CP', group: 'Polymers & composites', w: 92, h: 104, area: 300, course: true},
-		thermoformer: {label: 'Thermoformer (vacuum)', prefix: 'TF', group: 'Polymers & composites', w: 96, h: 92, area: 300, course: true},
-		autoclave: {label: 'Composite cure autoclave', prefix: 'AU', group: 'Polymers & composites', w: 132, h: 76, area: 300, course: true},
-		granulator: {label: 'Granulator (regrind)', prefix: 'GR', group: 'Polymers & composites', w: 80, h: 100, area: 300, course: true},
+		injectionMoulding: {label: 'Injection moulding machine', prefix: 'IM', group: 'Polymers & composites', w: 144, h: 72, course: true},
+		extruder: {label: 'Single-screw extruder', prefix: 'EX', group: 'Polymers & composites', w: 140, h: 64, course: true},
+		blowMoulding: {label: 'Extrusion blow moulding', prefix: 'BM', group: 'Polymers & composites', w: 100, h: 100, course: true},
+		compressionPress: {label: 'Compression moulding press', prefix: 'CP', group: 'Polymers & composites', w: 92, h: 104, course: true},
+		thermoformer: {label: 'Thermoformer (vacuum)', prefix: 'TF', group: 'Polymers & composites', w: 96, h: 92, course: true},
+		autoclave: {label: 'Composite cure autoclave', prefix: 'AU', group: 'Polymers & composites', w: 132, h: 76, course: true},
+		granulator: {label: 'Granulator (regrind)', prefix: 'GR', group: 'Polymers & composites', w: 80, h: 100, course: true},
 		// Powders and atomisation (added 0.14.3): loosely after atomisation reviews, course notes and nozzle patents
-		gasAtomiser: {label: 'Gas atomiser (close-coupled)', prefix: 'GA', group: 'Powders & atomisation', w: 92, h: 124, area: 200, course: true},
-		waterAtomiser: {label: 'Water atomiser', prefix: 'WA', group: 'Powders & atomisation', w: 92, h: 112, area: 200, course: true},
-		prepAtomiser: {label: 'Plasma rotating electrode (PREP)', prefix: 'RE', group: 'Powders & atomisation', w: 124, h: 84, area: 200, course: true},
-		discAtomiser: {label: 'Centrifugal (spinning disc) atomiser', prefix: 'RD', group: 'Powders & atomisation', w: 92, h: 104, area: 200, course: true},
-		vBlender: {label: 'V-blender (powder mixing)', prefix: 'VB', group: 'Powders & atomisation', w: 104, h: 92, area: 200, course: true},
-		sieveShaker: {label: 'Sieve stack / powder classifier', prefix: 'PS', group: 'Powders & atomisation', w: 76, h: 100, area: 200, course: true},
+		gasAtomiser: {label: 'Gas atomiser (close-coupled)', prefix: 'GA', group: 'Powders & atomisation', w: 92, h: 124, course: true},
+		waterAtomiser: {label: 'Water atomiser', prefix: 'WA', group: 'Powders & atomisation', w: 92, h: 112, course: true},
+		prepAtomiser: {label: 'Plasma rotating electrode (PREP)', prefix: 'RE', group: 'Powders & atomisation', w: 124, h: 84, course: true},
+		discAtomiser: {label: 'Centrifugal (spinning disc) atomiser', prefix: 'RD', group: 'Powders & atomisation', w: 92, h: 104, course: true},
+		vBlender: {label: 'V-blender (powder mixing)', prefix: 'VB', group: 'Powders & atomisation', w: 104, h: 92, course: true},
+		sieveShaker: {label: 'Sieve stack / powder classifier', prefix: 'PS', group: 'Powders & atomisation', w: 76, h: 100, course: true},
 		// Additive manufacturing (added 0.14.4): one per main ISO/ASTM 52900 process category, plus post-processing
-		pbfPrinter: {label: 'Laser powder bed fusion printer', prefix: 'AM', group: 'Additive manufacturing', w: 120, h: 108, area: 300, course: true},
-		dedHead: {label: 'Directed energy deposition (powder)', prefix: 'DED', group: 'Additive manufacturing', w: 96, h: 104, area: 300, course: true},
-		waam: {label: 'Wire-arc AM cell (WAAM)', prefix: 'WM', group: 'Additive manufacturing', w: 112, h: 92, area: 300, course: true},
-		binderJet: {label: 'Binder jetting printer', prefix: 'BJ', group: 'Additive manufacturing', w: 120, h: 96, area: 300, course: true},
-		fdmPrinter: {label: 'Material extrusion printer (FFF/FDM)', prefix: 'FDM', group: 'Additive manufacturing', w: 96, h: 104, area: 300, course: true},
-		vatPrinter: {label: 'Vat photopolymerisation printer', prefix: 'SLA', group: 'Additive manufacturing', w: 92, h: 100, area: 300, course: true},
-		depowdering: {label: 'Depowdering station (inert glovebox)', prefix: 'DP', group: 'Additive manufacturing', w: 100, h: 92, area: 300, course: true},
+		pbfPrinter: {label: 'Laser powder bed fusion printer', prefix: 'AM', group: 'Additive manufacturing', w: 120, h: 108, course: true},
+		dedHead: {label: 'Directed energy deposition (powder)', prefix: 'DED', group: 'Additive manufacturing', w: 96, h: 104, course: true},
+		waam: {label: 'Wire-arc AM cell (WAAM)', prefix: 'WM', group: 'Additive manufacturing', w: 112, h: 92, course: true},
+		binderJet: {label: 'Binder jetting printer', prefix: 'BJ', group: 'Additive manufacturing', w: 120, h: 96, course: true},
+		fdmPrinter: {label: 'Material extrusion printer (FFF/FDM)', prefix: 'FDM', group: 'Additive manufacturing', w: 96, h: 104, course: true},
+		vatPrinter: {label: 'Vat photopolymerisation printer', prefix: 'SLA', group: 'Additive manufacturing', w: 92, h: 100, course: true},
+		depowdering: {label: 'Depowdering station (inert glovebox)', prefix: 'DP', group: 'Additive manufacturing', w: 100, h: 92, course: true},
 		// Powder consolidation and sintering (added 0.14.5): loosely after powder-metallurgy lecture schematics and patents
-		compactionPress: {label: 'Uniaxial compaction press (die and punches)', prefix: 'CMP', group: 'Powder consolidation', w: 84, h: 104, area: 300, course: true},
-		cip: {label: 'Cold isostatic press (CIP)', prefix: 'CIP', group: 'Powder consolidation', w: 92, h: 104, area: 300, course: true},
-		hip: {label: 'Hot isostatic press (HIP)', prefix: 'HIP', group: 'Powder consolidation', w: 100, h: 108, area: 300, course: true},
-		sps: {label: 'Spark plasma sintering (SPS / FAST)', prefix: 'SPS', group: 'Powder consolidation', w: 112, h: 112, area: 300, course: true},
-		debinding: {label: 'Solvent debinding tank', prefix: 'DB', group: 'Powder consolidation', w: 92, h: 96, area: 300, course: true},
-		sinterFurnace: {label: 'Continuous sintering furnace (pusher)', prefix: 'SF', group: 'Powder consolidation', w: 152, h: 72, area: 300, course: true},
+		compactionPress: {label: 'Uniaxial compaction press (die and punches)', prefix: 'CMP', group: 'Powder consolidation', w: 84, h: 104, course: true},
+		cip: {label: 'Cold isostatic press (CIP)', prefix: 'CIP', group: 'Powder consolidation', w: 92, h: 104, course: true},
+		hip: {label: 'Hot isostatic press (HIP)', prefix: 'HIP', group: 'Powder consolidation', w: 100, h: 108, course: true},
+		sps: {label: 'Spark plasma sintering (SPS / FAST)', prefix: 'SPS', group: 'Powder consolidation', w: 112, h: 112, course: true},
+		debinding: {label: 'Solvent debinding tank', prefix: 'DB', group: 'Powder consolidation', w: 92, h: 96, course: true},
+		sinterFurnace: {label: 'Continuous sintering furnace (pusher)', prefix: 'SF', group: 'Powder consolidation', w: 152, h: 72, course: true},
 		// Primary and secondary metallurgy (added 0.14.6): loosely after steelmaking texts, ASM figures and smelting patents
-		eaf: {label: 'Electric arc furnace (EAF)', prefix: 'EAF', group: 'Primary & secondary metals', w: 104, h: 108, area: 200, course: true},
-		bof: {label: 'Basic oxygen converter (BOF)', prefix: 'BOF', group: 'Primary & secondary metals', w: 88, h: 112, area: 200, course: true},
-		blastFurnace: {label: 'Blast furnace', prefix: 'BLF', group: 'Primary & secondary metals', w: 92, h: 128, area: 200, course: true},
-		ladleFurnace: {label: 'Ladle furnace (LMF)', prefix: 'LF', group: 'Primary & secondary metals', w: 92, h: 108, area: 200, course: true},
-		rhDegasser: {label: 'RH vacuum degasser', prefix: 'RH', group: 'Primary & secondary metals', w: 92, h: 116, area: 200, course: true},
-		hallCell: {label: 'Electrolysis cell (Hall-Héroult)', prefix: 'EC', group: 'Primary & secondary metals', w: 144, h: 84, area: 200, course: true},
-		varFurnace: {label: 'Vacuum arc remelting (VAR)', prefix: 'VAR', group: 'Primary & secondary metals', w: 80, h: 120, area: 200, course: true},
+		eaf: {label: 'Electric arc furnace (EAF)', prefix: 'EAF', group: 'Primary & secondary metals', w: 104, h: 108, course: true},
+		bof: {label: 'Basic oxygen converter (BOF)', prefix: 'BOF', group: 'Primary & secondary metals', w: 88, h: 112, course: true},
+		blastFurnace: {label: 'Blast furnace', prefix: 'BLF', group: 'Primary & secondary metals', w: 92, h: 128, course: true},
+		ladleFurnace: {label: 'Ladle furnace (LMF)', prefix: 'LF', group: 'Primary & secondary metals', w: 92, h: 108, course: true},
+		rhDegasser: {label: 'RH vacuum degasser', prefix: 'RH', group: 'Primary & secondary metals', w: 92, h: 116, course: true},
+		hallCell: {label: 'Electrolysis cell (Hall-Héroult)', prefix: 'EC', group: 'Primary & secondary metals', w: 144, h: 84, course: true},
+		varFurnace: {label: 'Vacuum arc remelting (VAR)', prefix: 'VAR', group: 'Primary & secondary metals', w: 80, h: 120, course: true},
 		// Metal forming (added 0.14.7): loosely after rolling and extrusion patents and textbook forming sketches
-		reheatFurnace: {label: 'Reheating furnace (walking beam)', prefix: 'RHF', group: 'Metal forming', w: 152, h: 72, area: 300, course: true},
-		rollingStand: {label: 'Rolling mill stand (4-high)', prefix: 'RM', group: 'Metal forming', w: 92, h: 108, area: 300, course: true},
-		coiler: {label: 'Coiler / uncoiler', prefix: 'CL', group: 'Metal forming', w: 92, h: 100, area: 300, course: true},
-		extrusionPress: {label: 'Extrusion press (direct)', prefix: 'XP', group: 'Metal forming', w: 152, h: 60, area: 300, course: true},
-		forgingHammer: {label: 'Forging hammer / press (open die)', prefix: 'FH', group: 'Metal forming', w: 84, h: 116, area: 300, course: true},
-		wireDrawing: {label: 'Wire drawing (die and capstan)', prefix: 'WD', group: 'Metal forming', w: 124, h: 72, area: 300, course: true},
-		stampingPress: {label: 'Stamping press (punch and die)', prefix: 'STP', group: 'Metal forming', w: 96, h: 112, area: 300, course: true},
+		reheatFurnace: {label: 'Reheating furnace (walking beam)', prefix: 'RHF', group: 'Metal forming', w: 152, h: 72, course: true},
+		rollingStand: {label: 'Rolling mill stand (4-high)', prefix: 'RM', group: 'Metal forming', w: 92, h: 108, course: true},
+		coiler: {label: 'Coiler / uncoiler', prefix: 'CL', group: 'Metal forming', w: 92, h: 100, course: true},
+		extrusionPress: {label: 'Extrusion press (direct)', prefix: 'XP', group: 'Metal forming', w: 152, h: 60, course: true},
+		forgingHammer: {label: 'Forging hammer / press (open die)', prefix: 'FH', group: 'Metal forming', w: 84, h: 116, course: true},
+		wireDrawing: {label: 'Wire drawing (die and capstan)', prefix: 'WD', group: 'Metal forming', w: 124, h: 72, course: true},
+		stampingPress: {label: 'Stamping press (punch and die)', prefix: 'STP', group: 'Metal forming', w: 96, h: 112, course: true},
 		// Surface engineering and finishing (added 0.14.8): loosely after galvanizing and plating patents and equipment sketches
-		picklingTank: {label: 'Pickling tank (acid, lip extraction)', prefix: 'PK', group: 'Surface engineering', w: 104, h: 92, area: 300, course: true},
-		galvanizingKettle: {label: 'Hot-dip galvanizing kettle', prefix: 'HDG', group: 'Surface engineering', w: 104, h: 100, area: 300, course: true},
-		electrolyticTank: {label: 'Electroplating / anodising tank', prefix: 'ET', group: 'Surface engineering', w: 112, h: 104, area: 300, course: true},
-		shotBlast: {label: 'Shot blast cabinet', prefix: 'SBL', group: 'Surface engineering', w: 104, h: 100, area: 300, course: true},
-		sprayBooth: {label: 'Paint / powder coating booth', prefix: 'PB', group: 'Surface engineering', w: 112, h: 92, area: 300, course: true},
-		thermalSpray: {label: 'Thermal spray (plasma / HVOF)', prefix: 'TS', group: 'Surface engineering', w: 112, h: 76, area: 300, course: true},
-		pvdChamber: {label: 'PVD sputtering chamber', prefix: 'PVD', group: 'Surface engineering', w: 104, h: 104, area: 300, course: true},
-		tunnelKiln: {label: 'Tunnel kiln (kiln cars)', prefix: 'TK', group: 'Ceramics & glass', w: 148, h: 68, area: 300, course: true},
-		shuttleKiln: {label: 'Shuttle / periodic kiln', prefix: 'SK', group: 'Ceramics & glass', w: 100, h: 88, area: 300, course: true},
-		glassTank: {label: 'Glass melting tank (regenerative)', prefix: 'GMF', group: 'Ceramics & glass', w: 152, h: 80, area: 300, course: true},
-		floatBath: {label: 'Float bath (tin)', prefix: 'FB', group: 'Ceramics & glass', w: 160, h: 56, area: 300, course: true},
-		annealingLehr: {label: 'Annealing lehr (roller)', prefix: 'LHR', group: 'Ceramics & glass', w: 156, h: 52, area: 300, course: true},
-		slipCasting: {label: 'Slip casting (plaster / pressure mould)', prefix: 'SC', group: 'Ceramics & glass', w: 92, h: 88, area: 300, course: true},
-		isMachine: {label: 'Glass container forming (IS machine)', prefix: 'IS', group: 'Ceramics & glass', w: 116, h: 96, area: 300, course: true}
+		picklingTank: {label: 'Pickling tank (acid, lip extraction)', prefix: 'PK', group: 'Surface engineering', w: 104, h: 92, course: true},
+		galvanizingKettle: {label: 'Hot-dip galvanizing kettle', prefix: 'HDG', group: 'Surface engineering', w: 104, h: 100, course: true},
+		electrolyticTank: {label: 'Electroplating / anodising tank', prefix: 'ET', group: 'Surface engineering', w: 112, h: 104, course: true},
+		shotBlast: {label: 'Shot blast cabinet', prefix: 'SBL', group: 'Surface engineering', w: 104, h: 100, course: true},
+		sprayBooth: {label: 'Paint / powder coating booth', prefix: 'PB', group: 'Surface engineering', w: 112, h: 92, course: true},
+		thermalSpray: {label: 'Thermal spray (plasma / HVOF)', prefix: 'TS', group: 'Surface engineering', w: 112, h: 76, course: true},
+		pvdChamber: {label: 'PVD sputtering chamber', prefix: 'PVD', group: 'Surface engineering', w: 104, h: 104, course: true},
+		tunnelKiln: {label: 'Tunnel kiln (kiln cars)', prefix: 'TK', group: 'Ceramics & glass', w: 148, h: 68, course: true},
+		shuttleKiln: {label: 'Shuttle / periodic kiln', prefix: 'SK', group: 'Ceramics & glass', w: 100, h: 88, course: true},
+		glassTank: {label: 'Glass melting tank (regenerative)', prefix: 'GMF', group: 'Ceramics & glass', w: 152, h: 80, course: true},
+		floatBath: {label: 'Float bath (tin)', prefix: 'FB', group: 'Ceramics & glass', w: 160, h: 56, course: true},
+		annealingLehr: {label: 'Annealing lehr (roller)', prefix: 'LHR', group: 'Ceramics & glass', w: 156, h: 52, course: true},
+		slipCasting: {label: 'Slip casting (plaster / pressure mould)', prefix: 'SC', group: 'Ceramics & glass', w: 92, h: 88, course: true},
+		isMachine: {label: 'Glass container forming (IS machine)', prefix: 'IS', group: 'Ceramics & glass', w: 116, h: 96, course: true}
 	};
 
 	// General process equipment, drawn with draw.io's own Process Engineering shapes (Apache 2.0,
@@ -151,7 +149,7 @@ Draw.loadPlugin(function(ui)
 	// Prefixes follow the usual PFD convention (P pump, E exchanger, C compressor, R reactor,
 	// TK tank, V vessel) plus common mineral-processing ones (CR crusher, ML mill, SC screen, CY cyclone).
 	var PROCESS_GROUPS = [
-		['Size reduction', 100, [
+		['Size reduction', [
 			['crusherJaw', 'crushers_grinding', 'Crusher (Jaw)', 'Jaw crusher', 'CR', 100, 60],
 			['crusherCone', 'crushers_grinding', 'Crusher (Cone)', 'Cone crusher', 'CR', 100, 60],
 			['crusherImpact', 'crushers_grinding', 'Crusher (Impact)', 'Impact crusher', 'CR', 100, 60],
@@ -159,7 +157,7 @@ Draw.loadPlugin(function(ui)
 			['mill', 'crushers_grinding', 'Mill, Pulverizer', 'Mill / pulverizer', 'ML', 100, 60],
 			['millHammer', 'crushers_grinding', 'Mill, Pulverizer (Hammer)', 'Hammer mill', 'ML', 100, 60],
 			['millRoller', 'crushers_grinding', 'Mill (Roller)', 'Roller mill', 'ML', 100, 60]]],
-		['Screening & separation', 100, [
+		['Screening & separation', [
 			['screenVib', 'misc', 'Screening Device, Sieve, Strainer (Vibrating)', 'Vibrating screen', 'SC', 64, 96],
 			['trommel', 'misc', 'Rotary Screen', 'Trommel (rotary screen)', 'SC', 100, 65],
 			['cyclone', 'separators', 'Separator (Cyclone)', 'Cyclone', 'CY', 64, 96],
@@ -168,14 +166,14 @@ Draw.loadPlugin(function(ui)
 			['airClassifier', 'misc', 'Air Separator', 'Air classifier', 'AC', 56, 90],
 			['settlingChamber', 'separators', 'Gravity Separator, Settling Chamber', 'Settling chamber', 'SE', 64, 96],
 			['decanter', 'centrifuges', 'Centrifuge, Decanter (Screw, Solid Shell)', 'Decanter centrifuge', 'CF', 99, 90]]],
-		['Solids handling', 100, [
+		['Solids handling', [
 			['beltConveyorIso', 'misc', 'Conveyor (Belt)', 'Belt conveyor', 'CV', 160, 40],
 			['screwConveyor', 'misc', 'Conveyor (Screw, Closed)', 'Screw conveyor', 'CV', 165, 60],
 			['bucketElevator', 'misc', 'Bucket Elevator', 'Bucket elevator', 'BE', 39, 120],
 			['rotaryFeeder', 'feeders', 'Proportional Feeder (Rotary Valve)', 'Rotary valve feeder', 'FD', 70, 70],
 			['pelletizer', 'shaping_machines', 'Pelletizing Disc', 'Pelletizing disc', 'PZ', 100, 60],
 			['rollerPress', 'shaping_machines', 'Press (Roller)', 'Roller press / briquetter', 'PR', 100, 60]]],
-		['Thermal', 200, [
+		['Thermal', [
 			['furnaceIso', 'vessels', 'Furnace', 'Furnace (generic)', 'F', 80, 99],
 			['combustionChamber', 'misc', 'Combustion Chamber', 'Combustion chamber', 'F', 104, 80],
 			['burner', 'misc', 'Firing System, Burner', 'Burner', 'BU', 70, 70],
@@ -186,7 +184,7 @@ Draw.loadPlugin(function(ui)
 			['plateHx', 'heat_exchangers', 'Plate and Frame Heat Exchanger', 'Plate heat exchanger', 'E', 75, 90],
 			['cooler', 'misc', 'Cooler', 'Cooler', 'E', 64, 68],
 			['coolingTower', 'misc', 'Cooling Tower (Wet, Induced Draught)', 'Cooling tower', 'CT', 75, 90]]],
-		['Storage', 100, [
+		['Storage', [
 			['bunker', 'vessels', 'Bunker (Conical Bottom)', 'Bunker / hopper', 'BN', 90, 90],
 			['storageBin', 'misc', 'Bin', 'Storage bin / skip', 'BN', 100, 65],
 			['openStorage', 'vessels', 'Open Bulk Storage', 'Stockpile / scrap yard', 'SP', 100, 50],
@@ -194,12 +192,12 @@ Draw.loadPlugin(function(ui)
 			['gasHolder', 'vessels', 'Gas Holder', 'Gas holder', 'GH', 80, 80],
 			['storageSphere', 'vessels', 'Storage Sphere', 'Storage sphere (pressurised gas)', 'TK', 80, 80],
 			['gasBottle', 'vessels', 'Gas Bottle', 'Gas cylinder / bottle bank', 'GC', 30, 80]]],
-		['Tanks & reactors', 200, [
+		['Tanks & reactors', [
 			['tankConical', 'vessels', 'Tank (Conical Bottom)', 'Conical-bottom tank', 'TK', 80, 80],
 			['thickener', 'vessels', 'Settling Tank', 'Thickener / settling tank', 'TH', 100, 80],
 			['reactor', 'vessels', 'Jacketed Mixing Vessel', 'Jacketed reactor', 'R', 57, 100],
 			['pressureVessel', 'vessels', 'Pressurized Vessel', 'Pressure vessel', 'V', 50, 100]]],
-		['Pumps, fans & gas cleaning', 400, [
+		['Pumps, fans & gas cleaning', [
 			['pump', 'pumps', 'Centrifugal Pump 1', 'Centrifugal pump', 'P', 52, 50],
 			['vacuumPump', 'pumps', 'Vacuum Pump', 'Vacuum pump', 'P', 79, 40],
 			['blower', 'pumps', 'Gas Blower', 'Blower', 'BL', 54, 50],
@@ -216,9 +214,9 @@ Draw.loadPlugin(function(ui)
 
 	PROCESS_GROUPS.forEach(function(g)
 	{
-		g[2].forEach(function(s)
+		g[1].forEach(function(s)
 		{
-			TYPES[s[0]] = {label: s[3], prefix: s[4], group: g[0], w: s[5], h: s[6], area: g[1], process: true,
+			TYPES[s[0]] = {label: s[3], prefix: s[4], group: g[0], w: s[5], h: s[6], process: true,
 				stencil: 'mxgraph.pid.' + s[1] + '.' + s[2].toLowerCase().replace(/ /g, '_')};
 		});
 	});
@@ -696,7 +694,7 @@ Draw.loadPlugin(function(ui)
 			for (var i = 0; i < list.length; i++)
 			{
 				var c = list[i];
-				TYPES[c.key] = {label: c.label, prefix: c.prefix, group: 'My symbols', w: c.w, h: c.h, area: c.area || 200, img: c.img};
+				TYPES[c.key] = {label: c.label, prefix: c.prefix, group: 'My symbols', w: c.w, h: c.h, img: c.img};
 			}
 		}
 		catch (e)
@@ -715,7 +713,7 @@ Draw.loadPlugin(function(ui)
 
 			if (T.img != null)
 			{
-				list.push({key: key, label: T.label, prefix: T.prefix, w: T.w, h: T.h, area: T.area, img: T.img});
+				list.push({key: key, label: T.label, prefix: T.prefix, w: T.w, h: T.h, img: T.img});
 			}
 		}
 
@@ -2108,7 +2106,7 @@ Draw.loadPlugin(function(ui)
 
 		var T = cellType(attr(c, 'pfdType'));
 		var prefix = (T != null) ? T.prefix : ((/^([A-Z]{1,3})-/.exec(tag) || [])[1] || 'X');
-		setAttrs(c, {tag: next || genTag(prefix, parseInt(attr(c, 'area'), 10) || 200, c)});
+		setAttrs(c, {tag: next || genTag(prefix, parseInt(attr(c, 'area'), 10) || DEFAULT_AREA, c)});
 	}
 
 	function renumber(c)
@@ -2501,7 +2499,7 @@ Draw.loadPlugin(function(ui)
 
 	function openEquipmentDialog(initial)
 	{
-		var ctx = {type: 'induction', bound: null, area: 200, tag: '', tagDirty: false, name: '', btype: 'feed', energy: {}};
+		var ctx = {type: 'induction', bound: null, area: DEFAULT_AREA, tag: '', tagDirty: false, name: '', btype: 'feed', energy: {}};
 
 		if (initial != null && initial.bound != null)
 		{
@@ -2518,8 +2516,8 @@ Draw.loadPlugin(function(ui)
 			var T = TYPES[type];
 			ctx.type = type;
 			ctx.bound = null;
-			ctx.area = T.area;
-			ctx.tag = genTag(T.prefix, T.area);
+			// The plant area stays as the student set it; new units start in DEFAULT_AREA
+			ctx.tag = genTag(T.prefix, ctx.area);
 			ctx.tagDirty = false;
 			ctx.name = T.label;
 		}
@@ -2698,7 +2696,8 @@ Draw.loadPlugin(function(ui)
 			put(form, 
 				el('div', {class: 'pfd-preview'}, [typeThumb(ctx.type)]),
 				field('Name', nameIn2),
-				field('Plant area', areaSel),
+				field('Plant area', areaSel, el('div', {class: 'pfd-msg pfd-hint'}, ['Set this to the plant area the unit belongs to; ' +
+					'the tag\u2019s first digit comes from it.'])),
 				field('Equipment tag', tagIn, [tagMsg, tagHint]),
 				energy.elt, energyMsg,
 				el('div', {class: 'pfd-msg pfd-hint'}, ['Optional. Blank and 0 both mean none. Non-zero values are shown under the tag.']));
@@ -2754,12 +2753,10 @@ Draw.loadPlugin(function(ui)
 			form.innerHTML = '';
 			var nameIn = el('input', {id: 'pfd-up-name', value: guessName});
 			var prefixIn = el('input', {id: 'pfd-up-prefix', class: 'pfd-mono', maxlength: '3', placeholder: 'e.g. F'});
-			var areaSel = select('pfd-up-area', AREAS.map(function(a) { return {value: a.n, label: a.label}; }), 200);
 			var save = button('Save to My symbols', function()
 			{
 				var key = 'custom_' + Date.now().toString(36);
-				TYPES[key] = {label: nameIn.value.trim(), prefix: prefixIn.value, group: 'My symbols', w: w, h: h,
-					area: parseInt(areaSel.value, 10), img: dataUrl};
+				TYPES[key] = {label: nameIn.value.trim(), prefix: prefixIn.value, group: 'My symbols', w: w, h: h, img: dataUrl};
 				saveCustomTypes();
 				addPalette();
 				pickType(key);
@@ -2781,7 +2778,6 @@ Draw.loadPlugin(function(ui)
 				el('div', {class: 'pfd-preview'}, [el('img', {src: dataUrl, alt: ''})]),
 				field('Symbol name', nameIn),
 				field('Tag prefix', prefixIn, el('div', {class: 'pfd-msg pfd-hint'}, ['One to three letters, e.g. F for a furnace.'])),
-				field('Usual plant area', areaSel),
 				el('div', {style: 'display:flex;gap:6px'}, [save, button('Back', function() { renderForm(); })]));
 			placeBtn.disabled = true;
 			prefixIn.focus();
@@ -2907,18 +2903,28 @@ Draw.loadPlugin(function(ui)
 			var tagIn = el('input', {id: 'pfd-tag', class: 'pfd-mono', value: attr(cell, 'tag'), autocomplete: 'off'});
 			var tagMsg = el('div', {class: 'pfd-msg'});
 			var nameIn2 = el('input', {id: 'pfd-name', value: attr(cell, 'name')});
-			var area = parseInt(attr(cell, 'area'), 10) || 200;
+			var area = parseInt(attr(cell, 'area'), 10) || DEFAULT_AREA;
 			var areaSel = select('pfd-area', AREAS.map(function(a) { return {value: a.n, label: a.label}; }), area);
 
 			function check()
 			{
 				tagIn.value = tagIn.value.toUpperCase();
 				var res = checkTag(tagIn.value, cell);
+				var digit = (/^[A-Z]{1,3}-(\d)\d{2}/.exec(tagIn.value.trim()) || [])[1], want = String(Math.floor(parseInt(areaSel.value, 10) / 100));
+
+				// New units start in area 100, so a tag left over from before the area was set is likely
+				if (res.level == 'ok' && digit != null && digit != want)
+				{
+					res = {level: 'warn', text: 'The tag is for area ' + digit + '00, but the unit is in area ' + areaSel.value +
+						'. Use Generate tag for the selected area to match them, or keep it.'};
+				}
+
 				setMsg(tagMsg, res);
 				okBtn.disabled = res.level == 'err';
 			}
 
 			tagIn.addEventListener('input', check);
+			areaSel.addEventListener('change', check);
 			var currentPos = tagPosOf(cell);
 			var eqLinked = isEqLinked() && attr(cell, 'eqStatus') == 'linked';
 			var energy = energyFields(energyOf(cell), eqLinked);
@@ -6309,7 +6315,7 @@ Draw.loadPlugin(function(ui)
 		{
 			var T = TYPES[k];
 
-			return sb.createVertexTemplateEntry(equipmentStyle(k, true), T.w, T.h, equipmentValue(k, '', T.label, T.area), T.label, null, null,
+			return sb.createVertexTemplateEntry(equipmentStyle(k, true), T.w, T.h, equipmentValue(k, '', T.label, DEFAULT_AREA), T.label, null, null,
 				'pfd equipment ' + T.group.toLowerCase() + ' ' + T.prefix.toLowerCase());
 		}
 
@@ -6333,7 +6339,7 @@ Draw.loadPlugin(function(ui)
 		PROCESS_GROUPS.forEach(function(g)
 		{
 			fns.push(heading(g[0]));
-			fns = fns.concat(g[2].map(function(row) { return entry(row[0]); }));
+			fns = fns.concat(g[1].map(function(row) { return entry(row[0]); }));
 		});
 
 		var mine = keys.filter(function(k) { return TYPES[k].img != null; });
@@ -6669,7 +6675,7 @@ Draw.loadPlugin(function(ui)
 		// Scripted building, e.g. for course example files. x/y are the centre of the shape.
 		addEquipment: function(o)
 		{
-			var T = TYPES[o.type], area = o.area || T.area;
+			var T = TYPES[o.type], area = o.area || DEFAULT_AREA;
 
 			// Energy as W/R/Q (or the older 'power' for W)
 			var energy = {W: num((o.W != null) ? o.W : o.power), R: num(o.R), Q: num(o.Q)};
