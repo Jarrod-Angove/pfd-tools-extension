@@ -18,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.3';
+	var PFD_VERSION = '0.16.4';
 
 	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
 	// extension build puts a placeholder with starting: true here while this copy waits to run.
@@ -802,6 +802,16 @@ Draw.loadPlugin(function(ui)
 	function setAttrs(cell, attrs)
 	{
 		var v = cell.value;
+
+		// Nothing to change: no edit, so no undo step and no change to the file
+		if (v != null && typeof v === 'object' && v.getAttribute != null && Object.keys(attrs).every(function(k)
+		{
+			return (attrs[k] == null) ? !v.hasAttribute(k) : v.getAttribute(k) === String(attrs[k]);
+		}))
+		{
+			return;
+		}
+
 		var obj = (v != null && typeof v === 'object') ? v.cloneNode(true) : makeObj({label: (v != null) ? v : ''});
 
 		for (var k in attrs)
@@ -1147,7 +1157,7 @@ Draw.loadPlugin(function(ui)
 		'pfdTempCol', 'pfdDutyCol', 'pfdPhaseCol', 'pfdEnthalpyCol', 'pfdLastSync', 'pfdAutoSync', 'pfdHRef', 'pfdHUnit',
 		'pfdEqFile', 'pfdEqSheet', 'pfdEqPath', 'pfdEqKeyCol', 'pfdEqPowerCol', 'pfdEqRxnCol', 'pfdEqDutyCol',
 		'pfdEqShow', 'pfdEqHideZero', 'pfdEqLayout', 'pfdPressCol', 'pfdUFlow', 'pfdUTemp', 'pfdUPress', 'pfdUnitsV',
-		'pfdDecFlow', 'pfdDecTemp', 'pfdDecPress', 'pfdDecEnergy', 'pfdStShow', 'pfdExtraCols'];
+		'pfdDecFlow', 'pfdDecTemp', 'pfdDecPress', 'pfdDecEnergy', 'pfdStShow', 'pfdExtraCols', 'pfdLinkOnly'];
 	// Settings that describe how the page looks, kept when tables are disconnected
 	var DISPLAY_KEYS = ['pfdLabels', 'pfdHRef', 'pfdHUnit', 'pfdEqShow', 'pfdEqHideZero', 'pfdEqLayout', 'pfdUFlow', 'pfdUTemp',
 		'pfdUPress', 'pfdUnitsV', 'pfdDecFlow', 'pfdDecTemp', 'pfdDecPress', 'pfdDecEnergy', 'pfdStShow', 'pfdExtraCols'];
@@ -2106,7 +2116,9 @@ Draw.loadPlugin(function(ui)
 
 		var T = cellType(attr(c, 'pfdType'));
 		var prefix = (T != null) ? T.prefix : ((/^([A-Z]{1,3})-/.exec(tag) || [])[1] || 'X');
-		setAttrs(c, {tag: next || genTag(prefix, parseInt(attr(c, 'area'), 10) || DEFAULT_AREA, c)});
+		// A copy of a linked unit doesn't have the original's row: drop the copied link, then look the new tag up
+		setAttrs(c, {tag: next || genTag(prefix, parseInt(attr(c, 'area'), 10) || DEFAULT_AREA, c), eqStatus: null, eqRow: null});
+		applyEqRowIfLinked(c);
 	}
 
 	function renumber(c)
@@ -4255,6 +4267,61 @@ Draw.loadPlugin(function(ui)
 
 	// --- Matching ---
 
+	// A header without its unit, for finding a column whose unit was changed: "Mass flow (t/h)" and
+	// "Mass flow (kg/h)" are the same column
+	function headerBase(h)
+	{
+		return String(h || '').replace(/\s*[\(\[][^\(\)\[\]]*(?:\([^\)]*\))?[^\(\)\[\]]*[\)\]]\s*$/, '').replace(/,[^,]*$/, '')
+			.replace(/\s+/g, ' ').trim().toLowerCase();
+	}
+
+	var STREAM_MAP_KEYS = ['pfdKeyCol', 'pfdFlowCol', 'pfdTempCol', 'pfdPressCol', 'pfdEnthalpyCol', 'pfdPhaseCol', 'pfdDutyCol'];
+	var EQ_MAP_KEYS = ['pfdEqKeyCol', 'pfdEqPowerCol', 'pfdEqRxnCol', 'pfdEqDutyCol'];
+
+	// Mapped columns (map[key] = header) that the sheet no longer has are matched again by name
+	// without the unit. {updates: {key: header}, renamed: ['old → new'], missing: [header]}.
+	// Extra label columns (pfdExtraCols, a list) are matched the same way.
+	function rematch(columns, map, keys)
+	{
+		var out = {updates: {}, renamed: [], missing: []};
+		var find = function(old)
+		{
+			var b = headerBase(old), hits = columns.filter(function(c) { return headerBase(c) == b; });
+
+			return (b != '' && hits.length == 1) ? hits[0] : null;
+		};
+
+		keys.forEach(function(k)
+		{
+			var old = map[k];
+
+			if (old && columns.indexOf(old) < 0)
+			{
+				var now = find(old);
+
+				if (now != null) { out.updates[k] = now; out.renamed.push('\u201c' + old + '\u201d \u2192 \u201c' + now + '\u201d'); }
+				else out.missing.push(old);
+			}
+		});
+
+		if (keys === STREAM_MAP_KEYS && map.pfdExtraCols != null)
+		{
+			var list = extraCols(map), changed = false;
+			var next = list.map(function(c)
+			{
+				if (columns.indexOf(c) >= 0) return c;
+				var now = find(c);
+				if (now != null) { changed = true; out.renamed.push('\u201c' + c + '\u201d \u2192 \u201c' + now + '\u201d'); return now; }
+				out.missing.push(c);
+				return c;
+			});
+
+			if (changed) out.updates.pfdExtraCols = JSON.stringify(next);
+		}
+
+		return out;
+	}
+
 	function autoMap(cols)
 	{
 		function find(re, not) { return cols.filter(function(c) { return re.test(c) && !(not && not.test(c)); })[0] || ''; }
@@ -4324,10 +4391,11 @@ Draw.loadPlugin(function(ui)
 		return null;
 	}
 
-	function eqColUnits(cfg)
+	// table: leave out mapped columns the sheet doesn't have, so their values are kept, not blanked
+	function eqColUnits(cfg, table)
 	{
 		var out = {};
-		ENERGY.forEach(function(e) { out[e.key] = cfg[e.col] ? columnUnit('energy', cfg[e.col], cfg) : null; });
+		ENERGY.forEach(function(e) { out[e.key] = (cfg[e.col] && hasCol(table, cfg[e.col])) ? columnUnit('energy', cfg[e.col], cfg) : null; });
 
 		return out;
 	}
@@ -4354,7 +4422,7 @@ Draw.loadPlugin(function(ui)
 			return false;
 		}
 
-		var units = eqColUnits(cfg), v = eqRowValues(row, cfg, units), a = {eqStatus: 'linked', eqRow: row._row};
+		var units = eqColUnits(cfg, table), v = eqRowValues(row, cfg, units), a = {eqStatus: 'linked', eqRow: row._row};
 
 		ENERGY.forEach(function(e)
 		{
@@ -4375,7 +4443,7 @@ Draw.loadPlugin(function(ui)
 
 	function compareEq(table, cfg)
 	{
-		var units = allEquipment(), matched = [], noRow = [], changes = [], colUnits = eqColUnits(cfg);
+		var units = allEquipment(), matched = [], noRow = [], changes = [], colUnits = eqColUnits(cfg, table);
 
 		units.forEach(function(c)
 		{
@@ -4415,11 +4483,14 @@ Draw.loadPlugin(function(ui)
 		['pressure', 'pressure', 'pressure', 'pfdPressCol'], ['enthalpy', 'enthalpy', 'energy', 'pfdEnthalpyCol'],
 		['duty', 'duty', 'energy', 'pfdDutyCol']];
 
-	// Unit of each mapped column; columns whose unit can't be converted are left out (null)
-	function streamColUnits(cfg)
+	function hasCol(table, col) { return table == null || table.columns.indexOf(col) >= 0; }
+
+	// Unit of each mapped column; columns whose unit can't be converted, or (given the table) that
+	// aren't in the sheet, are left out (null) and their values kept
+	function streamColUnits(cfg, table)
 	{
 		var out = {};
-		STREAM_COLS.forEach(function(c) { out[c[0]] = cfg[c[3]] ? columnUnit(c[2], cfg[c[3]], cfg) : null; });
+		STREAM_COLS.forEach(function(c) { out[c[0]] = (cfg[c[3]] && hasCol(table, cfg[c[3]])) ? columnUnit(c[2], cfg[c[3]], cfg) : null; });
 
 		return out;
 	}
@@ -4457,7 +4528,7 @@ Draw.loadPlugin(function(ui)
 			return false;
 		}
 
-		var units = streamColUnits(cfg), v = rowValues(hit.row, cfg, units);
+		var units = streamColUnits(cfg, table), v = rowValues(hit.row, cfg, units);
 		var a = {tableStatus: 'linked', tableRow: hit.sheetRow};
 
 		if (colReadable(units, 'flow')) a.massFlow = (v.flow != null) ? v.flow : '';
@@ -4472,8 +4543,13 @@ Draw.loadPlugin(function(ui)
 
 		if (cols.length)
 		{
-			var ev = {};
-			cols.forEach(function(c) { if (hit.row[c] != null && String(hit.row[c]).trim() != '') ev[c] = hit.row[c]; });
+			var ev = {}, was = extraValsOf(edge);
+			cols.forEach(function(c)
+			{
+				// A column missing from the sheet keeps its last value
+				if (!hasCol(table, c)) { if (was[c] != null) ev[c] = was[c]; }
+				else if (hit.row[c] != null && String(hit.row[c]).trim() != '') ev[c] = hit.row[c];
+			});
 			a.extraVals = JSON.stringify(ev);
 		}
 
@@ -4495,7 +4571,7 @@ Draw.loadPlugin(function(ui)
 
 	function compare(table, cfg)
 	{
-		var streams = allStreams(), matched = [], noRow = [], changes = [], units = streamColUnits(cfg);
+		var streams = allStreams(), matched = [], noRow = [], changes = [], units = streamColUnits(cfg, table);
 
 		streams.forEach(function(e)
 		{
@@ -4531,7 +4607,7 @@ Draw.loadPlugin(function(ui)
 
 			extraCols(cfg).forEach(function(col)
 			{
-				if (shown(was[col]) !== shown(hit.row[col]))
+				if (hasCol(table, col) && shown(was[col]) !== shown(hit.row[col]))
 				{
 					changes.push({edge: e, num: attr(e, 'stream'), old: shown(was[col]), val: shown(hit.row[col]), unit: col});
 				}
@@ -4551,7 +4627,16 @@ Draw.loadPlugin(function(ui)
 	{
 		var report = compare(table, cfg);
 		var eqReport = (eqTable != null) ? compareEq(eqTable, cfg) : null;
-		var changed = [];
+		var changed = [], lost = [], found = [], lostUnits = [], foundUnits = [];
+		// Linked to missing ("no row any more") and the reverse, for the sync message
+		var track = function(c, key, lostList, foundList, fn)
+		{
+			var was = attr(c, key);
+			fn();
+			var now = attr(c, key);
+			if (was == 'linked' && now == 'missing') lostList.push(c);
+			else if (was != 'linked' && now == 'linked') foundList.push(c);
+		};
 
 		model.beginUpdate();
 
@@ -4560,7 +4645,7 @@ Draw.loadPlugin(function(ui)
 			allStreams().forEach(function(e)
 			{
 				var before = attr(e, 'label') + '|' + attr(e, 'tableStatus');
-				applyRowToStream(e, table, cfg);
+				track(e, 'tableStatus', lost, found, function() { applyRowToStream(e, table, cfg); });
 
 				if (attr(e, 'label') + '|' + attr(e, 'tableStatus') != before ||
 					report.changes.some(function(c) { return c.edge === e; }))
@@ -4573,7 +4658,7 @@ Draw.loadPlugin(function(ui)
 			{
 				allEquipment().forEach(function(c)
 				{
-					applyRowToEquipment(c, eqTable, cfg);
+					track(c, 'eqStatus', lostUnits, foundUnits, function() { applyRowToEquipment(c, eqTable, cfg); });
 
 					if (eqReport.changes.some(function(ch) { return ch.cell === c; }))
 					{
@@ -4582,14 +4667,18 @@ Draw.loadPlugin(function(ui)
 				});
 			}
 
-			setAttrs(model.root, {pfdLastSync: new Date().toISOString()});
+			// Only a sync that changed something is a step in the undo history (and a change to the file)
+			if (changed.length || lost.length || found.length || lostUnits.length || foundUnits.length)
+			{
+				setAttrs(model.root, {pfdLastSync: new Date().toISOString()});
+			}
 		}
 		finally
 		{
 			model.endUpdate();
 		}
 
-		return {report: report, eqReport: eqReport, changed: changed};
+		return {report: report, eqReport: eqReport, changed: changed, lost: lost, found: found, lostUnits: lostUnits, foundUnits: foundUnits};
 	}
 
 	// Mapped columns that won't be read, or are read without a unit in the header
@@ -4609,28 +4698,48 @@ Draw.loadPlugin(function(ui)
 		return out;
 	}
 
-	function syncSummary(res)
+	// The sync message. quiet (auto-sync): only what changed, including streams and units that lost or
+	// found their row; '' if nothing did. Otherwise the full picture, including every stream with no row.
+	function syncSummary(res, quiet)
 	{
-		var nums = res.report.changes.map(function(c) { return c.num; }).filter(function(n, i, a) { return a.indexOf(n) == i; });
-		var tags = (res.eqReport != null) ? res.eqReport.changes.map(function(c) { return c.num; }).filter(function(n, i, a) { return a.indexOf(n) == i; }) : [];
-		var parts = [];
+		var uniq = function(n, i, a) { return a.indexOf(n) == i; };
+		var nums = res.report.changes.map(function(c) { return c.num; }).filter(uniq);
+		var tags = (res.eqReport != null) ? res.eqReport.changes.map(function(c) { return c.num; }).filter(uniq) : [];
+		var lost = (res.lost || []).map(function(e) { return attr(e, 'stream'); });
+		var lostU = (res.lostUnits || []).map(function(c) { return attr(c, 'tag'); });
+		var found = (res.found || []).map(function(e) { return attr(e, 'stream'); }).concat((res.foundUnits || []).map(function(c) { return attr(c, 'tag'); }));
+		var parts = [], msg = [];
 
 		if (nums.length) parts.push('stream' + (nums.length > 1 ? 's ' : ' ') + nums.join(', '));
 		if (tags.length) parts.push(tags.join(', '));
+		if (parts.length) msg.push('Labels updated for ' + parts.join(' and ') + '.');
 
-		var msg = parts.length ? 'Labels updated for ' + parts.join(' and ') + '.' : 'Labels are up to date.';
-
-		if (res.report.noRow.length)
+		if (lost.length)
 		{
-			msg += ' No row for stream ' + res.report.noRow.map(function(e) { return attr(e, 'stream'); }).join(', ') + '.';
+			msg.push((lost.length == 1 ? 'Stream ' + lost[0] + ' no longer has a row' : 'Streams ' + lost.join(', ') + ' no longer have rows') +
+				' in the workbook, so ' + (lost.length == 1 ? 'it keeps its' : 'they keep their') + ' last values (amber marker).');
 		}
 
-		if (res.eqReport != null && res.eqReport.noRow.length)
+		if (lostU.length)
 		{
-			msg += ' No equipment row for ' + res.eqReport.noRow.map(function(c) { return attr(c, 'tag'); }).join(', ') + '.';
+			msg.push(lostU.join(', ') + (lostU.length == 1 ? ' no longer has a row' : ' no longer have rows') +
+				' in the equipment table, so ' + (lostU.length == 1 ? 'it keeps its' : 'they keep their') + ' last values.');
 		}
 
-		return msg;
+		if (found.length) msg.push('Now linked: ' + found.join(', ') + '.');
+
+		if (!quiet)
+		{
+			if (msg.length == 0) msg.push('Labels are up to date.');
+
+			var noRow = res.report.noRow.filter(function(e) { return (res.lost || []).indexOf(e) < 0; });
+			var noEq = (res.eqReport != null) ? res.eqReport.noRow.filter(function(c) { return (res.lostUnits || []).indexOf(c) < 0; }) : [];
+
+			if (noRow.length) msg.push('No row for stream ' + noRow.map(function(e) { return attr(e, 'stream'); }).join(', ') + '.');
+			if (noEq.length) msg.push('No equipment row for ' + noEq.map(function(c) { return attr(c, 'tag'); }).join(', ') + '.');
+		}
+
+		return msg.join(' ');
 	}
 
 	// The equipment table is another sheet of the stream workbook, or a file of its own
@@ -4704,6 +4813,14 @@ Draw.loadPlugin(function(ui)
 			throw new Error('the sheet “' + cfg.pfdEqSheet + '” is no longer in ' + t.file + '. Open Connect tables to choose it again.');
 		}
 
+		t.rematch = rematch(t.columns, cfg, EQ_MAP_KEYS);
+
+		if (Object.keys(t.rematch.updates).length)
+		{
+			setCfg(t.rematch.updates);
+			Object.assign(cfg, t.rematch.updates);
+		}
+
 		if (t.columns.indexOf(cfg.pfdEqKeyCol) < 0)
 		{
 			throw new Error('the column “' + cfg.pfdEqKeyCol + '” is no longer in the equipment table. Open Connect tables to match columns again.');
@@ -4737,6 +4854,15 @@ Draw.loadPlugin(function(ui)
 			var bytes = await readSource(tableSource);
 			var table = await readTable(bytes, tableSource.name, cfg.pfdTableSheet);
 			lastTable = table;
+
+			// A header whose unit was changed ("Mass flow (t/h)") is the same column under a new name
+			var rm = rematch(table.columns, cfg, STREAM_MAP_KEYS);
+
+			if (Object.keys(rm.updates).length)
+			{
+				setCfg(rm.updates);
+				cfg = getCfg();
+			}
 
 			if (table.columns.indexOf(cfg.pfdKeyCol) < 0)
 			{
@@ -4774,11 +4900,25 @@ Draw.loadPlugin(function(ui)
 
 			var res = applyTable(table, getCfg(), eqTable);
 
-			var problems = unitProblems(getCfg(), eqTable != null).filter(function(p) { return p.indexOf('isn\u2019t read') >= 0; });
-
-			if (!quiet || res.report.changes.length || (res.eqReport != null && res.eqReport.changes.length))
+			// After the diagram is reopened, the first sync is what gets the file back: watch it again
+			if (getCfg().pfdAutoSync == '1' && watching.length == 0 && tableSource.kind != 'once' && canWatchFiles())
 			{
-				toast(syncSummary(res) + (problems.length ? ' Not read: ' + problems.join(' ') : ''));
+				startWatching();
+			}
+
+			var problems = unitProblems(getCfg(), eqTable != null).filter(function(p) { return p.indexOf('isn\u2019t read') >= 0; });
+			var renamedCols = rm.renamed.concat((eqTable != null && eqTable.rematch) ? eqTable.rematch.renamed : []);
+			var missingCols = rm.missing.concat((eqTable != null && eqTable.rematch) ? eqTable.rematch.missing : []);
+			var q = function(list) { return list.map(function(c) { return '\u201c' + c + '\u201d'; }).join(', '); };
+			var extra = (renamedCols.length ? ' Reading renamed column' + (renamedCols.length > 1 ? 's ' : ' ') + renamedCols.join(', ') + '.' : '') +
+				(missingCols.length ? ' Not in the workbook any more, so their values were left as they were: ' + q(missingCols) +
+					'. Open Connect tables to choose those columns.' : '') +
+				(problems.length ? ' Not read: ' + problems.join(' ') : '');
+			var msg = syncSummary(res, quiet);
+
+			if (msg != '' || extra != '')
+			{
+				toast(((msg != '') ? msg : 'Labels are up to date.') + extra);
 			}
 
 			flash(res.changed);
@@ -4900,6 +5040,23 @@ Draw.loadPlugin(function(ui)
 			{
 				ctx.eq = {on: true, sameFile: eqSameFile(cfg), source: eqSameFile(cfg) ? tableSource : eqSource, table: lastEqTable, err: '',
 					map: {pfdEqKeyCol: cfg.pfdEqKeyCol, pfdEqPowerCol: cfg.pfdEqPowerCol, pfdEqRxnCol: cfg.pfdEqRxnCol, pfdEqDutyCol: cfg.pfdEqDutyCol}};
+			}
+
+			// Saved column choices the sheet no longer has: match them again by name without the unit, or
+			// clear them, so each box shows what will actually be read
+			var fixMap = function(map, columns, keys, guess)
+			{
+				var rm = rematch(columns, map, keys);
+				Object.keys(rm.updates).forEach(function(k) { map[k] = (k == 'pfdExtraCols') ? JSON.parse(rm.updates[k]) : rm.updates[k]; });
+				keys.forEach(function(k) { if (map[k] && columns.indexOf(map[k]) < 0) map[k] = (k == keys[0]) ? guess[k] : ''; });
+				if (map.pfdExtraCols != null) map.pfdExtraCols = extraCols(map).filter(function(c) { return columns.indexOf(c) >= 0; });
+			};
+
+			fixMap(ctx.map, ctx.table.columns, STREAM_MAP_KEYS, autoMap(ctx.table.columns));
+
+			if (ctx.eq.on && ctx.eq.table != null)
+			{
+				fixMap(ctx.eq.map, ctx.eq.table.columns, EQ_MAP_KEYS, autoMapEq(ctx.eq.table.columns));
 			}
 		}
 
@@ -5262,7 +5419,8 @@ Draw.loadPlugin(function(ui)
 			eqSource = (eq.on && !eq.sameFile) ? eq.source : null;
 
 			var values = Object.assign({}, ctx.map, {pfdExtraCols: JSON.stringify(extraCols(ctx.map)), pfdTableFile: ctx.table.file, pfdTableSheet: ctx.table.sheet || null,
-				pfdTablePath: (src.kind == 'path') ? src.path : null, pfdAutoSync: getCfg().pfdAutoSync || '1'});
+				pfdTablePath: (src.kind == 'path') ? src.path : null, pfdAutoSync: getCfg().pfdAutoSync || '1',
+				pfdLinkOnly: (isMultiPage() && ctx.allPages === false) ? '1' : null});
 
 			if (eq.on)
 			{
@@ -5297,7 +5455,7 @@ Draw.loadPlugin(function(ui)
 			var linked = allStreams().filter(function(e) { return streamStatus(e) == 'linked'; }).length;
 			var units = allEquipment().filter(function(c) { return attr(c, 'eqStatus') == 'linked'; }).length;
 			toast('Linked ' + linked + ' of ' + allStreams().length + ' streams' + (eq.on ? ' and ' + units + ' of ' + allEquipment().length + ' units' : '') +
-				' to ' + ctx.table.file + '.' + (others ? ' The other ' + (others == 1 ? 'page' : others + ' pages') + ' use it too and sync when opened.' : ''));
+				' to ' + ctx.table.file + '.' + (others ? (others == 1 ? ' The other page uses it too and syncs' : ' The other ' + others + ' pages use it too and sync') + ' when opened.' : ''));
 			flash(res.changed);
 			startWatching();
 		}
@@ -6600,14 +6758,49 @@ Draw.loadPlugin(function(ui)
 
 	// Opening another page: bring its labels up to date (links, units or connectors may have changed
 	// while it was hidden) and sync it from the workbook if it shares the one already open
+	// A page added after the file was linked (or never linked when the others were) joins the link,
+	// unless the link was made for one page only. Returns the workbook's name if it did.
+	function adoptLink()
+	{
+		if (isLinked())
+		{
+			return null;
+		}
+
+		var from = pageList().map(function(p) { return (p === ui.currentPage) ? null : pageRoot(p); })
+			.filter(function(r) { return r != null && attr(r, 'pfdTableFile') != '' && attr(r, 'pfdLinkOnly') != '1'; })[0];
+
+		if (from == null)
+		{
+			return null;
+		}
+
+		var values = {};
+
+		CFG_KEYS.forEach(function(k)
+		{
+			var v = attr(from, k);
+
+			// Link settings always; the other page's units and label choices only where this page has none
+			if (k != 'pfdLastSync' && v != '' && (DISPLAY_KEYS.indexOf(k) < 0 || attr(model.root, k) == '')) values[k] = v;
+		});
+
+		setAttrs(model.root, values);
+
+		return values.pfdTableFile;
+	}
+
 	ui.editor.addListener('pageSelected', function()
 	{
 		try
 		{
+			var adopted = null;
+
 			model.beginUpdate();
 
 			try
 			{
+				adopted = adoptLink();
 				refreshStreams();
 			}
 			finally
@@ -6616,6 +6809,12 @@ Draw.loadPlugin(function(ui)
 			}
 
 			var cfg = getCfg();
+
+			if (adopted != null)
+			{
+				toast('This page is linked to ' + adopted + ', like the rest of the file.' +
+					((tableSource != null && tableSource.kind != 'once') ? '' : ' Use Sync now to update its labels.'));
+			}
 
 			if (isLinked() && tableSource != null && tableSource.kind != 'once' && tableSource.name == cfg.pfdTableFile)
 			{
