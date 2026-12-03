@@ -1,8 +1,8 @@
 /**
  * PFD Tools: a draw.io plugin for process flow diagrams in materials processing.
  *
- * Adds three tools under Extras > PFD Tools (and a PFD Tools menu in the menubar, or in the "..." menu of
- * draw.io's newer layout):
+ * Adds three tools under PFD Tools: in the menubar and under Extras, or in the "..." menu of draw.io's
+ * newer layout:
  *   1. Add equipment: palette of metallurgical symbols with auto-generated tags (F-203).
  *   2. Add stream: connects two units with a numbered stream carrying flow/temperature data.
  *   3. Connect tables: links stream numbers to rows in an .xlsx or .csv file and fills the
@@ -18,7 +18,26 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.1';
+	var PFD_VERSION = '0.16.2';
+
+	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
+	// extension build puts a placeholder with starting: true here while this copy waits to run.
+	if (window.PFDTools != null && !window.PFDTools.starting)
+	{
+		var running = String(window.PFDTools.version), parts = function(v) { return v.split('.').map(Number); };
+		var a = parts(running), b = parts(PFD_VERSION), cmp = 0;
+
+		for (var vi = 0; vi < 3 && cmp == 0; vi++) cmp = (a[vi] || 0) - (b[vi] || 0);
+
+		setTimeout(function()
+		{
+			ui.alert('Two copies of PFD Tools are installed' + (cmp != 0 ? ': ' + running + ' and ' + PFD_VERSION + '. Remove ' +
+				(cmp < 0 ? running : PFD_VERSION) : '. Remove one of them') + ' from your browser’s extensions page, then reload this page.');
+		}, 1500);
+
+		return;
+	}
+
 	var graph = ui.editor.graph;
 	var model = graph.model;
 
@@ -903,12 +922,30 @@ Draw.loadPlugin(function(ui)
 		return out;
 	}
 
-	// Changes cells on a page that isn't showing, so draw.io saves that page again
+	// Changes cells on a page that isn't showing, so draw.io saves that page again. Those changes
+	// aren't in the editor's model, so the file is also told it changed (autosave, unsaved warning,
+	// co-editing); otherwise an edit that only touches other pages would never be saved.
+	var touchTimer = null;
+
 	function touchPage(page)
 	{
 		if (page !== ui.currentPage)
 		{
 			page.needsUpdate = true;
+
+			if (touchTimer == null)
+			{
+				touchTimer = setTimeout(function()
+				{
+					touchTimer = null;
+					var file = (typeof ui.getCurrentFile === 'function') ? ui.getCurrentFile() : null;
+
+					if (file != null && typeof file.fileChanged === 'function' && (typeof file.isEditable !== 'function' || file.isEditable()))
+					{
+						file.fileChanged();
+					}
+				}, 0);
+			}
 		}
 	}
 
@@ -1695,9 +1732,11 @@ Draw.loadPlugin(function(ui)
 		{
 			var ch = edit.changes[i];
 
-			if (ch instanceof mxChildChange && ch.parent != null && (isEquipment(ch.child) || isStream(ch.child)))
+			// Including units and streams inside an added group
+			if (ch instanceof mxChildChange && ch.parent != null)
 			{
-				added.push(ch.child);
+				model.filterDescendants(function(c) { return (isEquipment(c) || isStream(c)) && added.indexOf(c) < 0; }, ch.child)
+					.forEach(function(c) { added.push(c); });
 			}
 		}
 
@@ -2079,7 +2118,9 @@ Draw.loadPlugin(function(ui)
 
 	graph.addListener(mxEvent.CELLS_ADDED, function(sender, evt)
 	{
-		var cells = evt.getProperty('cells') || [];
+		// A pasted or duplicated group (or container) brings its units and streams with it
+		var cells = [];
+		(evt.getProperty('cells') || []).forEach(function(c) { cells = cells.concat(model.filterDescendants(null, c)); });
 
 		for (var i = 0; i < cells.length; i++)
 		{
@@ -2272,6 +2313,28 @@ Draw.loadPlugin(function(ui)
 			el('div', {class: 'pfd-body'}, [body]),
 			el('div', {class: 'pfd-btns'}, buttons)
 		]);
+
+		// Enter in a text box presses the dialog's main button (not in search boxes, number boxes
+		// or while an input method is composing)
+		wrap.addEventListener('keydown', function(evt)
+		{
+			var t = evt.target;
+
+			if (evt.key == 'Enter' && !evt.isComposing && !evt.shiftKey && t.tagName == 'INPUT' &&
+				!/^(search|number|checkbox|radio|file|button)$/.test(t.type))
+			{
+				var main = Array.from(wrap.querySelectorAll('.pfd-btns .gePrimaryBtn')).filter(function(b)
+				{
+					return b.offsetParent != null && !b.disabled;
+				}).pop();
+
+				if (main != null)
+				{
+					evt.preventDefault();
+					main.click();
+				}
+			}
+		});
 
 		ui.showDialog(wrap, w, h, true, true);
 
@@ -2798,12 +2861,23 @@ Draw.loadPlugin(function(ui)
 			}
 			else
 			{
-				put(form, field('Name', nameIn), field('Boundary type', typeSel));
+				var nameMsg = el('div', {class: 'pfd-msg'});
+				nameIn.addEventListener('input', function()
+				{
+					okBtn.disabled = nameIn.value.trim() == '';
+					setMsg(nameMsg, okBtn.disabled ? {level: 'err', text: 'Enter a name, e.g. Cooling water.'} : {level: 'ok', text: ''});
+				});
+				put(form, field('Name', nameIn, nameMsg), field('Boundary type', typeSel));
 			}
 
 			okBtn = button('Apply', function()
 			{
 				var bt = typeSel.value;
+
+				if (!special && nameIn.value.trim() == '')
+				{
+					return;
+				}
 				model.beginUpdate();
 
 				try
@@ -3162,7 +3236,7 @@ Draw.loadPlugin(function(ui)
 						[ro('Phase', src.phase || '\u2014'), ro('Mass flow', q('flow', src.flow)), ro('Temperature', q('temp', src.temp)),
 						ro('Pressure', q('pressure', src.pressure) + (src.gauge && src.pressure != null ? ' (gauge)' : '')),
 						ro('Enthalpy (ref. ' + cfg.pfdHRef + ' \u00b0C)', q('energy', src.enthalpy))],
-					el('div', {class: 'pfd-msg pfd-hint'}, ['Change these in the spreadsheet, save it, then sync (Extras › PFD Tools › Sync now).'])]));
+					el('div', {class: 'pfd-msg pfd-hint'}, ['Change these in the spreadsheet, save it, then sync (PFD Tools › Sync now).'])]));
 
 				return;
 			}
@@ -3385,7 +3459,7 @@ Draw.loadPlugin(function(ui)
 			model.endUpdate();
 		}
 
-		toast('Repositioned labels on ' + edges.length + ' stream' + (edges.length > 1 ? 's' : '') + '.');
+		toast(edges.length ? 'Repositioned labels on ' + edges.length + ' stream' + (edges.length == 1 ? '' : 's') + '.' : 'There are no streams on this page.');
 	}
 
 	// ---------------------------------------------------------------------------------
@@ -4156,6 +4230,7 @@ Draw.loadPlugin(function(ui)
 			{
 				resolve(input.files[0] ? {kind: 'once', file: input.files[0], name: input.files[0].name} : null);
 			});
+			input.addEventListener('cancel', function() { resolve(null); });
 			input.click();
 		});
 	}
@@ -4572,9 +4647,29 @@ Draw.loadPlugin(function(ui)
 			return current;
 		}
 
+		// A file picker only opens straight after a click. Past that (e.g. the second file of a sync
+		// that reads two), ask for a click first.
+		if (navigator.userActivation != null && !navigator.userActivation.isActive)
+		{
+			return await pickAfterClick(name);
+		}
+
 		toast('Choose ' + name + ' again to sync. This browser can’t re-read a file on its own.');
 
 		return await pickTableFile();
+	}
+
+	function pickAfterClick(name)
+	{
+		return new Promise(function(resolve)
+		{
+			var done = function(v) { if (resolve != null) { var r = resolve; resolve = null; r(v); } };
+
+			showDialog('Choose ' + name, null, el('div', {class: 'pfd-msg'}, ['To finish the sync, choose ' + name +
+				'. The browser only lets PFD Tools read a file you pick yourself.']),
+				[button('Cancel', function() { ui.hideDialog(); done(null); }),
+				button('Choose ' + name + '…', function() { ui.hideDialog(); pickTableFile().then(done); }, true)], 420, 190);
+		});
 	}
 
 	async function readEqTable(cfg, bytes)
