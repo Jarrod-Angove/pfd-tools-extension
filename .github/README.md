@@ -25,8 +25,9 @@ It doesn't calculate mass or energy balances; that's left to the students.
 
 ## Installing
 
-- **Chrome Web Store:** link to come once the listing is approved.
-- **Firefox Add-ons:** link to come once the listing is approved.
+- **Chrome and Edge:** install from the [Chrome Web Store](https://chromewebstore.google.com/detail/odpbpgjbajgbjmnacdbcfppljbpeohpn). Edge asks once
+  to allow extensions from other stores.
+- **Firefox:** the Firefox Add-ons listing is in review; its link will go here.
 - **Developer mode (Chrome/Edge):** build it (below), open `chrome://extensions`, turn on
   Developer mode, click **Load unpacked** and choose `build/extension`.
 - **Temporary add-on (Firefox):** build it, open `about:debugging#/runtime/this-firefox`, click

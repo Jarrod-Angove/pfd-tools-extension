@@ -8,6 +8,8 @@ A browser extension that adds process flow diagram tools to draw.io (app.diagram
 palette of materials-processing equipment symbols with automatic tags, numbered streams, and
 stream and equipment tables linked to a spreadsheet.
 
+- [Install for Chrome or Edge](https://chromewebstore.google.com/detail/odpbpgjbajgbjmnacdbcfppljbpeohpn) (Chrome Web Store)
+- Firefox: in review at Firefox Add-ons
 - [Privacy policy](privacy-policy)
 - [Source code and issues](https://github.com/Jarrod-Angove/pfd-tools-extension)
 
