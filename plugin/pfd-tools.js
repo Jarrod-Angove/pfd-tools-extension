@@ -18,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.6';
+	var PFD_VERSION = '0.16.7';
 
 	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
 	// extension build puts a placeholder with starting: true here while this copy waits to run.
@@ -5023,6 +5023,197 @@ Draw.loadPlugin(function(ui)
 		return t;
 	}
 
+	// --- Renumbering and other students' copies ---
+	// Renumber streams rewrites only the workbook copy of the student who ran it. Every renumbering is
+	// recorded on the pages (pfdRenumbers: the last 10, each {id, at, map: [[old, new]…]}), and each
+	// computer remembers which one it last synced after (gen, in its remembered rows). A copy last synced
+	// before a renumbering may still have the old numbers; its rows would then land on the wrong streams,
+	// so the sync stops and asks.
+
+	function renumberHistory(root)
+	{
+		try { var a = JSON.parse(attr(root || model.root, 'pfdRenumbers') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+	}
+
+	function currentGen()
+	{
+		var h = renumberHistory();
+
+		return h.length ? h[h.length - 1].id : '';
+	}
+
+	// Records a renumbering on every page (plan: renumberPlan's entries)
+	function recordRenumber(plan)
+	{
+		var entry = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(),
+			map: plan.map(function(p) { return [keyNorm(p.old), keyNorm(p.next)]; })};
+		var pages = isMultiPage() ? pageList() : [ui.currentPage];
+
+		pages.forEach(function(p)
+		{
+			var current = (p == null || p === ui.currentPage), root = current ? model.root : pageRoot(p);
+
+			if (root == null)
+			{
+				return;
+			}
+
+			var v = JSON.stringify(renumberHistory(root).concat([entry]).slice(-10));
+
+			if (current) setAttrs(model.root, {pfdRenumbers: v});
+			else setAttrsOnPage(p, root, {pfdRenumbers: v});
+		});
+	}
+
+	// Old number -> new number across the renumberings from index start to the latest. Numbers that a
+	// later renumbering gave to streams drawn after an earlier one are added as they were.
+	function composedMap(hist, start)
+	{
+		var out = null;
+
+		hist.slice(start).forEach(function(h)
+		{
+			var m = {};
+			h.map.forEach(function(p) { m[p[0]] = p[1]; });
+
+			if (out == null)
+			{
+				out = m;
+
+				return;
+			}
+
+			var next = {};
+			Object.keys(out).forEach(function(k) { next[k] = (m[out[k]] != null) ? m[out[k]] : out[k]; });
+			Object.keys(m).forEach(function(k) { if (next[k] == null) next[k] = m[k]; });
+			out = next;
+		});
+
+		return out || {};
+	}
+
+	// How many of the copy's rows match the diagram's streams (by description or values) when its numbers
+	// are read through map (null: read as they are)
+	function numberingScore(table, cfg, map)
+	{
+		var byKey = {};
+		allStreams().concat(otherPages(isStream).map(function(o) { return o.cell; })).forEach(function(e) { byKey[keyNorm(attr(e, 'stream'))] = e; });
+		var units = streamColUnits(cfg, table), descCol = table.columns.filter(function(c) { return /^desc/i.test(c); })[0];
+		var score = 0;
+
+		table.rows.forEach(function(r)
+		{
+			var k = keyNorm(r[cfg.pfdKeyCol]), e = byKey[(map != null && map[k] != null) ? map[k] : k];
+
+			if (k == '' || e == null)
+			{
+				return;
+			}
+
+			var desc = descCol ? cellText(r[descCol]).toLowerCase() : '';
+			var v = rowValues(r, cfg, units), vals = [[v.flow, 'massFlow'], [v.temp, 'temperature'], [v.enthalpy, 'enthalpy']];
+			var valuesMatch = vals.some(function(x) { return x[0] != null; }) && vals.every(function(x) { return sameVal(x[0], num(attr(e, x[1]))); });
+
+			if ((desc != '' && desc == attr(e, 'description').trim().toLowerCase()) || valuesMatch) score++;
+		});
+
+		return score;
+	}
+
+	// Which numbering the copy most likely has: {start: index of the first renumbering it hasn't had, or
+	// -1 if it has them all, map, old: whether it looks out of date}
+	function guessNumbering(table, cfg, hist, since)
+	{
+		var starts = (since != null) ? [since] : hist.map(function(h, i) { return i; });
+		var best = {start: -1, map: null, score: numberingScore(table, cfg, null)};
+
+		starts.forEach(function(i)
+		{
+			var m = composedMap(hist, i), sc = numberingScore(table, cfg, m);
+
+			if (sc > best.score) best = {start: i, map: m, score: sc};
+		});
+
+		// Nothing to tell them apart: assume the copy is as old as this computer's last sync says
+		if (best.start < 0 && since != null && since < hist.length && numberingScore(table, cfg, composedMap(hist, since)) == best.score)
+		{
+			best = {start: since, map: composedMap(hist, since), score: best.score, unsure: true};
+		}
+
+		best.old = best.start >= 0;
+
+		return best;
+	}
+
+	// Asks whether the copy has the new numbers. Resolves 'update', 'current' or null (cancelled).
+	function askNumbering(hist, guess, file, map, undone)
+	{
+		return new Promise(function(resolve)
+		{
+			var done = function(v) { if (resolve != null) { var r = resolve; resolve = null; ui.hideDialog(); r(v); } };
+			var last = hist[hist.length - 1];
+			var pairs = Object.keys(map).filter(function(k) { return map[k] != k; });
+			var when = new Date(last.at).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+			var update = button('Update my copy’s numbers', function() { done('update'); }, guess.old);
+			var keep = button('My copy has the new numbers', function() { done('current'); }, !guess.old);
+
+			showDialog(undone ? 'Stream numbers changed back' : 'Streams were renumbered', null, el('div', {class: 'pfd-form'}, [
+				el('div', {class: 'pfd-msg'}, [(undone ? 'A renumbering was undone' : 'The streams were renumbered on ' + when) +
+					', after this computer last synced from your copy of ' + file + '. ' +
+					(guess.unsure ? 'Your copy may still have the old numbers.' : guess.old ? 'Your copy looks like it still has the old numbers.' :
+					'Your copy looks like it already has the new numbers.')]),
+				el('div', {class: 'pfd-msg pfd-hint'}, ['Changes: ' + pairs.slice(0, 8).map(function(k) { return k + ' → ' + map[k]; }).join(', ') +
+					(pairs.length > 8 ? ', …' : '') + '.']),
+				el('div', {class: 'pfd-msg pfd-hint'}, ['Update my copy’s numbers changes only the Stream column of your copy, as Renumber streams does. ' +
+					(canWrite(tableSource) ? 'It saves over the file; close it in Excel first.' : 'This browser downloads an updated copy; replace your workbook with it.')]),
+				el('div', {class: 'pfd-msg pfd-hint'}, ['Nothing is synced until you choose.'])]),
+				[button('Cancel', function() { done(null); }), keep, update], 520, 380);
+		});
+	}
+
+	// Renumbers the copy's Stream column through map and saves it (or downloads it). Returns the new bytes.
+	async function updateCopyNumbers(bytes, table, cfg, map)
+	{
+		var entries = Object.keys(map).map(function(k) { return {old: k, next: map[k]}; });
+		var tp = tablePlan(table, cfg.pfdKeyCol, entries);
+		var updated = await rewriteKeys(bytes, table.file, table.sheet, cfg.pfdKeyCol, table.columns, tp.changes);
+		var src = tableSource;
+
+		if (canWrite(src) && (typeof src.handle.requestPermission !== 'function' || await src.handle.requestPermission({mode: 'readwrite'}) == 'granted'))
+		{
+			var w = await src.handle.createWritable();
+			await w.write(updated);
+			await w.close();
+		}
+		else
+		{
+			downloadBytes(updated, table.file);
+			toast('Downloaded an updated copy of ' + table.file + '. Replace your workbook with it.');
+		}
+
+		return updated;
+	}
+
+	// What this computer remembers of its copy, renamed to the new numbers
+	function remapSnap(cfg, map)
+	{
+		var all = loadSnaps(), id = snapId(cfg), snap = all[id];
+
+		if (snap != null)
+		{
+			var s = {};
+			Object.keys(snap.s || {}).forEach(function(k) { s[(map[k] != null) ? map[k] : k] = snap.s[k]; });
+			snap.s = s;
+			snap.gen = currentGen();
+			var hist = renumberHistory();
+			snap.genEntry = hist.length ? hist[hist.length - 1] : null;
+
+			try { localStorage.setItem(SNAP_KEY, JSON.stringify(all)); } catch (e) { /* ignore */ }
+		}
+	}
+
+	var numberingToldFor = '';
+
 	// --- Which rows this computer's copy changed ---
 	// Each student may sync from their own copy of the workbook. Each computer remembers what it last read
 	// from its copy (in this browser's storage, for each diagram page), and a sync applies only the rows
@@ -5092,7 +5283,8 @@ Draw.loadPlugin(function(ui)
 	function saveSnap(cfg, table, eqTable)
 	{
 		var all = loadSnaps(), id = snapId(cfg);
-		all[id] = {t: Date.now(), s: rowSigs(table, cfg, false), e: (eqTable != null) ? rowSigs(eqTable, cfg, true) : ((all[id] && all[id].e) || {})};
+		var hist = renumberHistory();
+		all[id] = {t: Date.now(), gen: currentGen(), genEntry: hist.length ? hist[hist.length - 1] : null, s: rowSigs(table, cfg, false), e: (eqTable != null) ? rowSigs(eqTable, cfg, true) : ((all[id] && all[id].e) || {})};
 		Object.keys(all).sort(function(a, b) { return all[b].t - all[a].t; }).slice(60).forEach(function(k) { delete all[k]; });
 
 		try { localStorage.setItem(SNAP_KEY, JSON.stringify(all)); } catch (e) { /* storage full or blocked: every row counts as changed */ }
@@ -5233,6 +5425,62 @@ Draw.loadPlugin(function(ui)
 				}
 
 				lastEqTable = eqTable;
+			}
+
+			// A renumbering since this computer last synced: its copy may still have the old numbers
+			var hist = renumberHistory(), snapNow = loadSnaps()[snapId(getCfg())];
+
+			if ((snapNow == null) ? hist.length > 0 : (snapNow.gen || '') != currentGen())
+			{
+				var genAt = (snapNow != null && snapNow.gen) ? hist.map(function(h) { return h.id; }).indexOf(snapNow.gen) : -1;
+				var sinceIdx = (snapNow == null || (snapNow.gen && genAt < 0)) ? null : genAt + 1;
+				var undone = false;
+
+				// The renumbering this computer last synced after is no longer on the diagram (it was undone): the
+				// copy has its numbers, so going back means reversing it, then any renumbering made since
+				if (snapNow != null && snapNow.gen && genAt < 0 && snapNow.genEntry != null && snapNow.genEntry.id == snapNow.gen)
+				{
+					var back = {id: 'undo', at: new Date().toISOString(), map: snapNow.genEntry.map.map(function(p) { return [p[1], p[0]]; })};
+					hist = [back].concat(hist.filter(function(h) { return h.at > snapNow.genEntry.at; }));
+					sinceIdx = 0;
+					undone = true;
+				}
+
+				if (quiet)
+				{
+					if (numberingToldFor != currentGen())
+					{
+						numberingToldFor = currentGen();
+						toast('The streams were renumbered after this computer last synced, so your copy of ' + table.file +
+							' may still have the old numbers. Nothing was synced: use Sync now to check it.');
+					}
+
+					return;
+				}
+
+				var guess = guessNumbering(table, getCfg(), hist, sinceIdx);
+				var nmap = (guess.map != null) ? guess.map : composedMap(hist, (sinceIdx != null) ? sinceIdx : 0);
+				var choice = await askNumbering(hist, guess, table.file, nmap, undone);
+
+				if (choice == null)
+				{
+					return;
+				}
+
+				if (choice == 'update')
+				{
+					bytes = await updateCopyNumbers(bytes, table, getCfg(), nmap);
+					table = await readTable(bytes, tableSource.name, getCfg().pfdTableSheet, getCfg().pfdKeyCol);
+					lastTable = table;
+
+					if (eqTable != null && eqSameFile(getCfg()))
+					{
+						eqTable = await readEqTable(getCfg(), bytes);
+						lastEqTable = eqTable;
+					}
+				}
+
+				remapSnap(getCfg(), nmap);
 			}
 
 			// Only the rows this copy changed. A first sync on this computer (nothing remembered yet) applies
@@ -6551,6 +6799,8 @@ Draw.loadPlugin(function(ui)
 
 		var cfg = getCfg(), linked = isLinked();
 		var ctx = {mode: 'rows', tol: 40, updateTable: linked, backup: true, source: null, table: null, err: ''};
+		// This computer's copy may still have numbers from before an earlier renumbering
+		var staleCopy = linked && renumberHistory().length > 0 && ((loadSnaps()[snapId(cfg)] || {}).gen || '') != currentGen();
 
 		if (linked && tableSource != null && tableSource.kind != 'once')
 		{
@@ -6675,13 +6925,19 @@ Draw.loadPlugin(function(ui)
 					put(box, el('div', {class: 'pfd-msg pfd-err'}, [ctx.err]));
 				}
 
+				if (staleCopy && ctx.updateTable)
+				{
+					put(box, el('div', {class: 'pfd-msg pfd-err'}, ['The streams were renumbered after this computer last synced from ' + cfg.pfdTableFile +
+						', so its numbers may not match the drawing. Use Sync now first; it checks the numbers and can update them.']));
+				}
+
 				put(body, box);
 			}
 
 			put(body, el('div', {class: 'pfd-msg pfd-hint'}, [multi ? 'Edit › Undo reverses this page only; other pages and the workbook keep their new numbers.' :
 				'Edit › Undo reverses the drawing change only, not the workbook.']));
 			okBtn.disabled = (changed.length == 0 && !(tableChanges && tableChanges.length)) ||
-				(linked && ctx.updateTable && ctx.table == null);
+				(linked && ctx.updateTable && (ctx.table == null || staleCopy));
 			okBtn.textContent = (linked && ctx.updateTable) ? 'Renumber drawing and workbook' : 'Renumber';
 		}
 
@@ -6752,6 +7008,12 @@ Draw.loadPlugin(function(ui)
 						else setAttrsOnPage(p.page, p.edge, {stream: p.next});
 					}
 				});
+
+				// So other students' copies of the workbook can be checked and updated when they next sync
+				if (plan.some(function(p) { return p.old != p.next; }))
+				{
+					recordRenumber(plan);
+				}
 
 				if (newTable != null)
 				{
