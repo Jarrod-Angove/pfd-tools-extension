@@ -12,7 +12,7 @@ groups draw and document a process together.
   additive manufacturing, metal forming, surface engineering, ceramics and glass and more), plus
   draw.io's own process-engineering shapes.
 - **Equipment tags** such as F-203 (type, plant area, number), with letter suffixes for parallel
-  units.
+  units. **Replace equipment** swaps a unit's symbol without touching the streams around it.
 - **Numbered streams** with mass flow, temperature, pressure and enthalpy labels, and power,
   reaction heat and heat duty (W, R, Q) for each unit.
 - **Spreadsheet link:** connect a stream table and an equipment energy table (.xlsx or .csv)

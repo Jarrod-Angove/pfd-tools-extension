@@ -18,7 +18,7 @@ Draw.loadPlugin(function(ui)
 {
 	'use strict';
 
-	var PFD_VERSION = '0.16.7';
+	var PFD_VERSION = '0.16.8';
 
 	// Two copies installed (e.g. an unpacked one and the store one): run only the first. The
 	// extension build puts a placeholder with starting: true here while this copy waits to run.
@@ -2509,11 +2509,23 @@ Draw.loadPlugin(function(ui)
 	// Tool 1: Add equipment / edit equipment and boundaries
 	// ---------------------------------------------------------------------------------
 
+	// initial: {type} or {bound} to start on, or {replace: cell} to replace that unit's symbol
 	function openEquipmentDialog(initial)
 	{
 		var ctx = {type: 'induction', bound: null, area: DEFAULT_AREA, tag: '', tagDirty: false, name: '', btype: 'feed', energy: {}};
+		var replacing = (initial != null && initial.replace != null) ? initial.replace : null;
 
-		if (initial != null && initial.bound != null)
+		if (replacing != null)
+		{
+			ctx.area = parseInt(attr(replacing, 'area'), 10) || DEFAULT_AREA;
+			ctx.type = (TYPES[attr(replacing, 'pfdType')] != null) ? attr(replacing, 'pfdType') : 'induction';
+			var oldT = cellType(attr(replacing, 'pfdType'));
+			ctx.oldLabel = (oldT != null) ? oldT.label : 'custom symbol';
+			// A name left as the symbol's own follows the new symbol; a name the group typed stays
+			ctx.rname = attr(replacing, 'name');
+			ctx.rnameDefault = (oldT == null || ctx.rname == '' || ctx.rname == oldT.label);
+		}
+		else if (initial != null && initial.bound != null)
 		{
 			ctx.bound = initial.bound;
 			ctx.btype = initial.bound;
@@ -2532,6 +2544,7 @@ Draw.loadPlugin(function(ui)
 			ctx.tag = genTag(T.prefix, ctx.area);
 			ctx.tagDirty = false;
 			ctx.name = T.label;
+			ctx.rtag = null;
 		}
 
 		if (ctx.bound == null)
@@ -2544,7 +2557,7 @@ Draw.loadPlugin(function(ui)
 		var tiles = el('div', {class: 'pfd-form'}, [search, list]);
 		search.addEventListener('input', function() { renderTiles(); });
 		var form = el('div', {class: 'pfd-form'});
-		var placeBtn = button('Add to drawing', place, true);
+		var placeBtn = button(replacing ? 'Replace' : 'Add to drawing', function() { if (replacing) replaceUnit(); else place(); }, true);
 
 		function renderTiles()
 		{
@@ -2584,9 +2597,9 @@ Draw.loadPlugin(function(ui)
 					}))]));
 			}
 
-			var bkeys = Object.keys(BOUNDS).filter(function(k) { return matches('boundary ' + BOUNDS[k]); });
+			var bkeys = replacing ? [] : Object.keys(BOUNDS).filter(function(k) { return matches('boundary ' + BOUNDS[k]); });
 
-			list.appendChild(el('div', {class: 'pfd-section'}, ['Boundaries and uploads']));
+			list.appendChild(el('div', {class: 'pfd-section'}, [replacing ? 'Uploads' : 'Boundaries and uploads']));
 
 			if (bkeys.length > 0) list.appendChild(el('div', {class: 'pfd-group'}, [el('h3', {}, ['Boundaries']), el('div', {class: 'pfd-tiles'},
 				bkeys.map(function(k)
@@ -2600,9 +2613,134 @@ Draw.loadPlugin(function(ui)
 				[el('button', {class: 'pfd-tile', type: 'button', onclick: uploadSymbol}, [el('b', {style: 'font-size:20px'}, ['+']), 'Upload SVG or PNG'])])]));
 		}
 
+		// Replacing: the new symbol, its name and its tag. The unit itself stays, so its streams do too.
+		function renderReplaceForm()
+		{
+			var T = TYPES[ctx.type], cell = replacing, oldTag = attr(cell, 'tag');
+			var m = /^([A-Z]{1,3})-(\d{3})(.*)$/.exec(oldTag.toUpperCase());
+			var opts = [{value: oldTag, label: 'Keep ' + oldTag}];
+
+			if (m != null && m[1] != T.prefix && checkTag(T.prefix + '-' + m[2] + m[3], cell).level != 'err')
+			{
+				opts.push({value: T.prefix + '-' + m[2] + m[3], label: T.prefix + '-' + m[2] + m[3] + ' (new letters, same number)'});
+			}
+
+			var next = genTag(T.prefix, ctx.area, cell);
+
+			if (!opts.some(function(o) { return o.value == next; }))
+			{
+				opts.push({value: next, label: next + ' (next free number in area ' + ctx.area + ')'});
+			}
+
+			opts.push({value: '', label: 'Type a tag\u2026'});
+
+			if (ctx.rtag == null || (ctx.rtag !== '' && !opts.some(function(o) { return o.value == ctx.rtag; })))
+			{
+				// Same letters: keep the tag. Otherwise the tag should say what the unit is now.
+				ctx.rtag = (m == null || m[1] == T.prefix) ? oldTag : opts[1].value;
+			}
+
+			if (ctx.rnameDefault)
+			{
+				ctx.rname = T.label;
+			}
+
+			var tagSel = select('pfd-rtag', opts, ctx.rtag);
+			var other = el('input', {id: 'pfd-rtag-other', class: 'pfd-mono', value: ctx.rother || '', placeholder: 'e.g. K-201', autocomplete: 'off'});
+			var tagMsg = el('div', {class: 'pfd-msg'});
+			var linkMsg = el('div', {class: 'pfd-msg pfd-hint'});
+			var nameIn = el('input', {id: 'pfd-rname', value: ctx.rname});
+
+			var check = function()
+			{
+				var tag = chosenTag();
+				other.style.display = (ctx.rtag === '') ? '' : 'none';
+				var res = (tag == '') ? {level: 'err', text: 'Enter a tag.'} : checkTag(tag, cell);
+				setMsg(tagMsg, res);
+				placeBtn.disabled = res.level == 'err';
+				linkMsg.textContent = (tag != oldTag && isEqLinked() && attr(cell, 'eqStatus') == 'linked') ?
+					'Change ' + oldTag + ' to ' + tag + ' in the equipment table too; until then ' + tag + ' has no row there.' : '';
+			};
+
+			tagSel.addEventListener('change', function() { ctx.rtag = tagSel.value; check(); if (ctx.rtag === '') other.focus(); });
+			other.addEventListener('input', function() { other.value = other.value.toUpperCase(); ctx.rother = other.value; check(); });
+			nameIn.addEventListener('input', function() { ctx.rname = nameIn.value; ctx.rnameDefault = false; });
+
+			put(form,
+				el('div', {class: 'pfd-preview'}, [typeThumb(ctx.type)]),
+				el('div', {class: 'pfd-msg'}, ['Replacing ', el('b', {}, [oldTag]), ' (' + ctx.oldLabel + ') with ', el('b', {}, [T.label]), '.']),
+				field('Name', nameIn),
+				field('Equipment tag', tagSel, [other, tagMsg, linkMsg]),
+				el('div', {class: 'pfd-msg pfd-hint'}, ['The unit keeps its place, its streams (with their numbers and rows), its plant area ' +
+					'and its W, R and Q. Check that W, R and Q still apply to the new equipment.']));
+			check();
+		}
+
+		function chosenTag()
+		{
+			return ((ctx.rtag === '') ? (ctx.rother || '') : ctx.rtag).trim().toUpperCase();
+		}
+
+		// Swaps the symbol on the same cell, so every stream stays connected to it
+		function replaceUnit()
+		{
+			var T = TYPES[ctx.type], cell = replacing, oldTag = attr(cell, 'tag'), tag = chosenTag();
+
+			if (tag == '' || checkTag(tag, cell).level == 'err')
+			{
+				return;
+			}
+
+			var pos = tagPosOf(cell), old = cell.style || '', style = equipmentStyle(ctx.type);
+
+			// Turned or flipped symbols stay turned or flipped
+			['rotation', 'flipH', 'flipV'].forEach(function(k)
+			{
+				var v = (new RegExp('(?:^|;)' + k + '=([^;]*)')).exec(old);
+				if (v != null) style = mxUtils.setStyle(style, k, v[1]);
+			});
+
+			model.beginUpdate();
+
+			try
+			{
+				var geo = cell.geometry.clone(), cx = geo.x + geo.width / 2, cy = geo.y + geo.height / 2;
+				geo.width = T.w;
+				geo.height = T.h;
+				geo.x = cx - T.w / 2;
+				geo.y = cy - T.h / 2;
+				model.setGeometry(cell, geo);
+				model.setStyle(cell, style);
+				setTagStyle(cell, pos);
+				setAttrs(cell, {pfdType: ctx.type, name: ctx.rname.trim() || T.label, tag: tag,
+					eqStatus: (tag == oldTag) ? (attr(cell, 'eqStatus') || null) : null, eqRow: (tag == oldTag) ? (attr(cell, 'eqRow') || null) : null});
+
+				if (tag != oldTag)
+				{
+					applyEqRowIfLinked(cell);
+				}
+			}
+			finally
+			{
+				model.endUpdate();
+			}
+
+			ui.hideDialog();
+			graph.setSelectionCell(cell);
+			flash([cell]);
+			toast('Replaced ' + oldTag + ' (' + ctx.oldLabel + ') with ' + T.label + (tag != oldTag ? ', now ' + tag : '') + '. Its streams are unchanged.');
+		}
+
 		function renderForm()
 		{
 			form.innerHTML = '';
+
+			if (replacing != null && ctx.bound == null)
+			{
+				renderReplaceForm();
+
+				return;
+			}
 
 			if (ctx.bound != null)
 			{
@@ -2832,9 +2970,11 @@ Draw.loadPlugin(function(ui)
 
 		renderTiles();
 		renderForm();
-		showDialog('Add equipment', 'Choose a symbol, check the tag, and add it to the drawing.',
+		showDialog(replacing ? 'Replace equipment ' + attr(replacing, 'tag') : 'Add equipment',
+			replacing ? 'Choose the new symbol. The streams around it stay as they are.' : 'Choose a symbol, check the tag, and add it to the drawing.',
 			el('div', {class: 'pfd-cols'}, [tiles, form]),
-			[el('span', {class: 'pfd-left'}, ['Placed in the middle of the view. You can also drag symbols from the PFD Symbols palette.']),
+			[el('span', {class: 'pfd-left'}, [replacing ? 'Undo (Ctrl+Z) puts the old symbol back.' :
+				'Placed in the middle of the view. You can also drag symbols from the PFD Symbols palette.']),
 			button('Cancel', function() { ui.hideDialog(); }), placeBtn], 780, 640);
 	}
 
@@ -3022,6 +3162,7 @@ Draw.loadPlugin(function(ui)
 
 		showDialog(isBound ? 'Edit boundary' : 'Edit equipment ' + attr(cell, 'tag'), null, form,
 			[button('Add stream from here', function() { ui.hideDialog(); startStreamPick(cell); }),
+			isBound ? null : button('Replace symbol\u2026', function() { ui.hideDialog(); openEquipmentDialog({replace: cell}); }),
 			el('span', {class: 'pfd-left'}), button('Cancel', function() { ui.hideDialog(); }), okBtn], 440, isBound ? 440 : 640);
 	}
 
@@ -7168,6 +7309,7 @@ Draw.loadPlugin(function(ui)
 		'pfdTools=PFD Tools',
 		'pfdAddEquipment=Add equipment',
 		'pfdAddStream=Add stream',
+		'pfdReplaceEquipment=Replace equipment',
 		'pfdRenumber=Renumber streams',
 		'pfdConnectTable=Connect tables',
 		'pfdGenerateWorkbook=Generate workbook',
@@ -7192,6 +7334,13 @@ Draw.loadPlugin(function(ui)
 
 	ui.actions.addAction('pfdAddEquipment...', function() { openEquipmentDialog(); });
 	ui.actions.addAction('pfdAddStream...', function() { startStreamPick(null); });
+	ui.actions.addAction('pfdReplaceEquipment...', function()
+	{
+		var t = pfdTarget(graph.getSelectionCell());
+
+		if (graph.getSelectionCount() == 1 && isEquipment(t)) openEquipmentDialog({replace: t});
+		else toast('Select the piece of equipment to replace first.');
+	});
 	ui.actions.addAction('pfdRenumber...', function() { openRenumberDialog(); });
 	ui.actions.addAction('pfdConnectTable...', function() { openConnectDialog(); });
 	ui.actions.addAction('pfdGenerateWorkbook...', function() { openGenerateWorkbook(); });
@@ -7284,7 +7433,7 @@ Draw.loadPlugin(function(ui)
 	function fillMenu(menu, parent)
 	{
 		var linked = isLinked();
-		ui.menus.addMenuItems(menu, ['pfdAddEquipment', 'pfdAddStream', 'pfdConvertEdges', 'pfdRenumber', '-', 'pfdGenerateWorkbook', 'pfdConnectTable'], parent);
+		ui.menus.addMenuItems(menu, ['pfdAddEquipment', 'pfdReplaceEquipment', 'pfdAddStream', 'pfdConvertEdges', 'pfdRenumber', '-', 'pfdGenerateWorkbook', 'pfdConnectTable'], parent);
 
 		if (linked)
 		{
@@ -7361,6 +7510,8 @@ Draw.loadPlugin(function(ui)
 		if (graph.getSelectionCount() == 1 && t != null)
 		{
 			items.push('pfdEditSelected');
+
+			if (isEquipment(t)) items.push('pfdReplaceEquipment');
 		}
 
 		if (graph.getSelectionCells().some(function(c) { return model.isEdge(c) && !isStream(c) && isNode(c.source) && isNode(c.target); }))
